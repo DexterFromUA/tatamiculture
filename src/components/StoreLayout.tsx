@@ -85,14 +85,15 @@ export function StoreLayout() {
 
   const rememberProduct = (card: HTMLAnchorElement) => {
     homeScrollPosition.current = Math.max(0, window.scrollY)
-    lastProduct.current = { pathname: card.pathname, top: card.getBoundingClientRect().top }
+    lastProduct.current = { pathname: card.pathname, top: (card.closest('[data-catalog-card]') ?? card).getBoundingClientRect().top }
   }
 
   const restoreScroll = useCallback((grid: HTMLDivElement) => {
     if (catalogReady.current) return
     const product = lastProduct.current
-    const card = product && Array.from(grid.querySelectorAll<HTMLAnchorElement>('a.product-card'))
+    const link = product && Array.from(grid.querySelectorAll<HTMLAnchorElement>('a[data-catalog-product-link]'))
       .find(link => link.pathname === product.pathname)
+    const card = link?.closest('[data-catalog-card]') ?? link
     const top = card && product
       ? window.scrollY + card.getBoundingClientRect().top - product.top
       : homeScrollPosition.current

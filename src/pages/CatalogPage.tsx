@@ -12,8 +12,15 @@ import { StorefrontBanner } from '../components/StorefrontBanner'
 import { categoryGroups, categoryLabel } from '../lib/categories'
 import { productName } from '../lib/productText'
 import { discountedCategory, newArrivalsCategory } from '../lib/storefrontCatalog'
+import { readJson, writeJson } from '../lib/storage'
 
 const bannerTimeout = 5000
+const catalogViewKey = 'tatami.catalog-view'
+const catalogViews = [
+  { value: 'grid', label: 'Grid view', icon: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z' },
+  { value: 'feed', label: 'Feed view', icon: 'M4 4h16v12H4z M4 20h16 M4 13l4-4 4 4 3-3 5 5' },
+] as const
+type CatalogView = (typeof catalogViews)[number]['value']
 
 export function CatalogPage() {
   const { store } = useStore()
@@ -24,6 +31,7 @@ export function CatalogPage() {
   const { category, subcategory, search, size } = filters
   const [banner, setBanner] = useState<Banner | null | undefined>(undefined)
   const [bannerDevice, setBannerDevice] = useState(() => bannerDeviceForWidth(document.documentElement.clientWidth))
+  const [catalogView, setCatalogView] = useState<CatalogView>(() => readJson<string>(catalogViewKey, 'grid') === 'feed' ? 'feed' : 'grid')
   const [imageResult, setImageResult] = useState<{ url: string; loaded: boolean }>()
   const heroImage = useRef<HTMLImageElement>(null)
   const productGrid = useRef<HTMLDivElement>(null)
@@ -67,6 +75,8 @@ export function CatalogPage() {
   const waitingForImage = Boolean(firstImage && imageResult?.url !== firstImage)
   const imageUnavailable = imageResult?.url === firstImage && imageResult?.loaded === false
   const loading = loadingBanner || waitingForFallback || waitingForImage
+  const mobile = bannerDevice === 'mobile'
+  const showFeed = mobile && catalogView === 'feed'
 
   useLayoutEffect(() => {
     if (!loading && catalogReady && productGrid.current) restoreScroll(productGrid.current)
@@ -120,6 +130,10 @@ export function CatalogPage() {
   const selectCategory = (id: string) => {
     setFilters(current => ({ ...current, category: id, subcategory: '' }))
   }
+  const selectCatalogView = (view: CatalogView) => {
+    setCatalogView(view)
+    try { writeJson(catalogViewKey, view) } catch { /* Keep the choice for this page. */ }
+  }
 
   return (
     <>
@@ -139,11 +153,21 @@ export function CatalogPage() {
         {!loading && (
           <>
             <div id="collection" className="collection-head">
-              <div>
-                <span className="storefront-kicker">{t('The collection')}</span>
-                {showBanner && contentMode !== 'media'
-                  ? <h2>{collectionName} {total !== undefined && <sup>{total}</sup>}</h2>
-                  : <h1>{collectionName} {total !== undefined && <sup>{total}</sup>}</h1>}
+              <div className="collection-title">
+                <div>
+                  <span className="storefront-kicker">{t('The collection')}</span>
+                  {showBanner && contentMode !== 'media'
+                    ? <h2>{collectionName} {total !== undefined && <sup>{total}</sup>}</h2>
+                    : <h1>{collectionName} {total !== undefined && <sup>{total}</sup>}</h1>}
+                </div>
+                {mobile && <div className="collection-view-switch" role="group" aria-label={t('Catalogue view')}>
+                  {catalogViews.map(({ value, label, icon }) => <button type="button" key={value}
+                    aria-label={t(label)} title={t(label)} aria-pressed={catalogView === value} onClick={() => selectCatalogView(value)}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d={icon} />
+                    </svg>
+                  </button>)}
+                </div>}
               </div>
               <div className="collection-tools">
                 <label><input type="search" aria-label={t('Search products')} placeholder={t('Search products')} value={search} onChange={event => setFilters({ ...filters, search: event.target.value })} /></label>
@@ -170,16 +194,16 @@ export function CatalogPage() {
             {catalog.error && catalog.error !== 'more' && <p className="error" role="alert">
               {t('Could not load the catalogue.')} <button type="button" className="text-btn" onClick={catalog.retry}>{t('Try again')}</button>
             </p>}
-            <div ref={productGrid} className="grid storefront-grid" aria-busy={catalog.loading} onClickCapture={event => {
+            <div ref={productGrid} className={`grid storefront-grid${showFeed ? ' storefront-grid--feed' : ''}`} aria-busy={catalog.loading} onClickCapture={event => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-              const card = event.target instanceof Element ? event.target.closest('a.product-card') : null
+              const card = event.target instanceof Element ? event.target.closest('a[data-catalog-product-link]') : null
               if (card instanceof HTMLAnchorElement) rememberProduct(card)
             }}>
               {catalog.loading && Array.from({ length: catalog.placeholderCount }, (_, index) => <div className="product-card product-card--skeleton" aria-hidden="true" key={index}>
                 <div className="product-card__image skeleton-block" />
                 <div className="skeleton-meta"><span className="skeleton-block" /><span className="skeleton-block" /><span className="skeleton-block" /></div>
               </div>)}
-              {visibleProducts.map(product => <ProductCard key={product.id} product={product} store={store} />)}
+              {visibleProducts.map(product => <ProductCard key={product.id} product={product} store={store} feed={showFeed} />)}
             </div>
             {catalog.loading && <p className="sr-only" role="status">{t('Loading…')}</p>}
             {catalogReady && visibleProducts.length === 0 && <p className="muted">{t('No products match these filters.')}</p>}
