@@ -357,6 +357,7 @@ const uk = {
 
   "Duplicate": "Дублювати",
   "Discard unsaved changes?": "Відхилити незбережені зміни?",
+  'Unsaved changes': 'Незбережені зміни',
   "Low stock threshold": "Поріг малого залишку",
   "Stock operations": "Операції із залишком",
   "Stock updated": "Залишок оновлено",

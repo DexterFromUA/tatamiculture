@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
 import { useStore } from '../context/StoreContext'
-import { bannerContentMode, bannerImages, defaultBannerTitle, type Banner, type BannerImage } from '../lib/banner'
+import { bannerContentMode, bannerImages, bannerSlideInterval, defaultBannerTitle, type Banner, type BannerImage } from '../lib/banner'
 import { LocalImagePreview } from './LocalImagePreview'
 import { BannerLayoutSettings } from './BannerLayoutSettings'
 import { ToggleSwitch } from './ToggleSwitch'
@@ -27,23 +27,30 @@ export function BannerSettings() {
   const headingId = useId()
   const imageHintId = useId()
   const [banner, setBanner] = useState<Banner | null>(null)
+  const [baseline, setBaseline] = useState<Banner | null>(null)
+  const [intervalInput, setIntervalInput] = useState<string | null>(null)
   const [files, setFiles] = useState<File[]>([])
   const [removedUrls, setRemovedUrls] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [, setSaved] = useState(false)
   const existingImages = bannerImages(banner)
   const keptImages = existingImages.filter(image => !removedUrls.includes(image.url))
   const showText = bannerContentMode(banner, 'desktop') !== 'media' || bannerContentMode(banner, 'mobile') !== 'media'
   useEffect(() => {
     if (!store || !token) return
     let cancelled = false
-    void supabaseRequest<Banner[]>(`/rest/v1/storefront_banners?store_id=eq.${encodeURIComponent(store.id)}&select=*`, { token }).then(rows => { if (!cancelled) setBanner(rows[0] ?? empty(store.id)) }).catch(cause => { if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not load banner') })
+    void supabaseRequest<Banner[]>(`/rest/v1/storefront_banners?store_id=eq.${encodeURIComponent(store.id)}&select=*`, { token }).then(rows => {
+      if (cancelled) return
+      const result = rows[0] ?? empty(store.id)
+      setBanner(result)
+      setBaseline(result)
+      setIntervalInput(null)
+    }).catch(cause => { if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not load banner') })
     return () => { cancelled = true }
   }, [store, token])
   const save = async () => {
     if (!banner || !token || busy) throw new Error('Settings are not ready.')
-    setBusy(true); setError(''); setSaved(false)
+    setBusy(true); setError('')
     const uploaded: BannerImage[] = []
     let savingRecord = false
     try {
@@ -62,9 +69,10 @@ export function BannerSettings() {
         method: 'POST', token, headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(next),
       })
       setBanner(next)
+      setBaseline(next)
+      setIntervalInput(null)
       setFiles([])
       setRemovedUrls([])
-      setSaved(true)
       await Promise.allSettled(existingImages
         .filter(image => removedUrls.includes(image.url) && image.path && !images.some(kept => kept.path === image.path))
         .map(image => removeBannerImage(image.path, token)))
@@ -77,7 +85,18 @@ export function BannerSettings() {
       throw cause
     } finally { setBusy(false) }
   }
-  useStorefrontSettingsSave('BannerSettings.tsx', save)
+  useStorefrontSettingsSave('BannerSettings.tsx', {
+    dirty: JSON.stringify(banner) !== JSON.stringify(baseline) || files.length > 0 || removedUrls.length > 0
+      || (intervalInput !== null && intervalInput !== String(banner?.slide_interval_seconds ?? bannerSlideInterval.default)),
+    save,
+    discard: () => {
+      setBanner(baseline)
+      setFiles([])
+      setRemovedUrls([])
+      setIntervalInput(null)
+      setError('')
+    },
+  })
 
   return <section className="settings-card banner-settings" aria-labelledby={headingId}>
     <header className="banner-settings__header"><h3 id={headingId}>{t('Homepage banner')}</h3></header>
@@ -86,7 +105,7 @@ export function BannerSettings() {
       <label className="switch-field banner-settings__visibility">
         <ToggleSwitch checked={banner.enabled} disabled={busy} onChange={event => {
           setBanner({ ...banner, enabled: event.target.checked })
-          setSaved(false)
+          setIntervalInput(null)
         }} />
         {t('Show banner on homepage')}
       </label>
@@ -98,7 +117,6 @@ export function BannerSettings() {
                 const picked = Array.from(event.target.files ?? [])
                 if (picked.length) {
                   setFiles(current => [...current, ...picked])
-                  setSaved(false)
                 }
                 event.target.value = ''
               }} />
@@ -115,14 +133,12 @@ export function BannerSettings() {
               {image.type === 'video' ? <video src={image.url} muted playsInline preload="metadata" /> : <img src={image.url} alt="" />}
               <button type="button" className="text-btn" disabled={busy} onClick={() => {
                 setRemovedUrls(current => [...current, image.url])
-                setSaved(false)
               }}>{t('Remove')}</button>
             </li>)}
             {files.map((file, index) => <li key={`${file.name}-${index}`}>
               <LocalImagePreview file={file} />
               <button type="button" className="text-btn" disabled={busy} onClick={() => {
                 setFiles(current => current.filter((_, i) => i !== index))
-                setSaved(false)
               }}>{t('Remove')}</button>
             </li>)}
           </ol>}
@@ -140,7 +156,6 @@ export function BannerSettings() {
                   value={banner[key]}
                   onChange={event => {
                     setBanner({ ...banner, [key]: event.target.value })
-                    setSaved(false)
                   }}
                 />
               </label>
@@ -152,14 +167,14 @@ export function BannerSettings() {
           <ToggleSwitch checked={banner.custom_size_enabled === true} disabled={busy} onChange={event => {
             const enabled = event.target.checked
             setBanner(current => current && { ...current, custom_size_enabled: enabled })
-            setSaved(false)
+            setIntervalInput(null)
           }} />
           {t('Advanced banner settings')}
         </label>
         {banner.custom_size_enabled && <BannerLayoutSettings banner={banner} storeName={store.name} images={keptImages} files={files} busy={busy}
+          intervalInput={intervalInput} onIntervalInputChange={setIntervalInput}
           onChange={layout => {
             setBanner(current => current && { ...current, ...layout })
-            setSaved(false)
           }} />}
       </>}
 

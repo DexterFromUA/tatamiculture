@@ -13,14 +13,14 @@ export function LayoutSettings() {
   const [fullWidth, setFullWidth] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [, setSaved] = useState(false)
+  const [baseline, setBaseline] = useState<boolean | null>(null)
   const storeId = store?.id
 
   useEffect(() => {
     if (!storeId) return
     let active = true
     void getThemeSettings(storeId).then(settings => {
-      if (active) setFullWidth(settings.full_width)
+      if (active) { setFullWidth(settings.full_width); setBaseline(settings.full_width) }
     }).catch(cause => {
       if (active) setError(cause instanceof Error ? cause.message : t('Could not load theme settings.'))
     })
@@ -31,10 +31,9 @@ export function LayoutSettings() {
     if (!storeId || !token || fullWidth === null || busy) throw new Error('Settings are not ready.')
     setBusy(true)
     setError('')
-    setSaved(false)
     try {
       await saveThemeSettings(storeId, token, { full_width: fullWidth })
-      setSaved(true)
+      setBaseline(fullWidth)
       window.dispatchEvent(new Event(themeSettingsChanged))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('Could not save theme settings.'))
@@ -44,7 +43,11 @@ export function LayoutSettings() {
     }
   }
 
-  useStorefrontSettingsSave('LayoutSettings.tsx', save)
+  useStorefrontSettingsSave('LayoutSettings.tsx', {
+    dirty: fullWidth !== baseline,
+    save,
+    discard: () => { setFullWidth(baseline); setError('') },
+  })
 
   return <section className="settings-card">
     <header className="banner-settings__header"><h3>{t('Application layout')}</h3></header>
@@ -53,7 +56,6 @@ export function LayoutSettings() {
       <label className="field switch-field">
         <ToggleSwitch checked={fullWidth} disabled={busy} onChange={event => {
           setFullWidth(event.target.checked)
-          setSaved(false)
         }} />
         {t('Full-width application')}
       </label>

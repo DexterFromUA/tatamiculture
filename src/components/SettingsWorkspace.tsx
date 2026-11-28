@@ -40,7 +40,7 @@ export function SettingsWorkspace({ canManageStaffNotifications }: { canManageSt
     <div className="settings-workspace__content">
       {(section === 'sms' || section === 'audit') && <SettingsSectionHeading {...heading} />}
       <div hidden={section !== 'storefront'}>
-        <StorefrontSettingsSave heading={sectionHeadings.storefront}>
+        <StorefrontSettingsSave heading={sectionHeadings.storefront} active={section === 'storefront'}>
           <BannerSettings />
           <ThemeSettings />
           <LayoutSettings />
@@ -48,8 +48,8 @@ export function SettingsWorkspace({ canManageStaffNotifications }: { canManageSt
           <CatalogImportSettings />
         </StorefrontSettingsSave>
       </div>
-      <div hidden={section !== 'languages'}><LanguageSettings heading={sectionHeadings.languages} /></div>
-      <div hidden={section !== 'delivery'}><DeliverySettingsPage heading={sectionHeadings.delivery} /></div>
+      <div hidden={section !== 'languages'}><LanguageSettings heading={sectionHeadings.languages} active={section === 'languages'} /></div>
+      <div hidden={section !== 'delivery'}><DeliverySettingsPage heading={sectionHeadings.delivery} active={section === 'delivery'} /></div>
       {section === 'payments' && <PaymentSettings heading={heading} />}
       {section === 'audit' && canManageStaffNotifications && <CrmAuditLog />}
       {section === 'sms' && <div className="settings-workspace__notifications">

@@ -2,11 +2,12 @@ import { LocalImagePreview } from '../components/LocalImagePreview'
 import { CatalogCostInput } from '../components/CatalogCostInput'
 import { VariantCostEditor } from '../components/VariantCostEditor'
 import { StockAdjustment } from '../components/StockAdjustment'
+import { CrmSaveBar } from '../components/CrmSaveBar'
 import { ConfirmationDialog } from '../components/ConfirmationDialog'
 import { ImportMantoDialog } from '../components/ImportMantoDialog'
 import { MantoRefreshButton } from '../components/MantoRefreshButton'
 import { ToggleSwitch } from '../components/ToggleSwitch'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
 import { useStore } from '../context/StoreContext'
@@ -225,12 +226,14 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
   const [search, setSearch] = useState(initialSearch)
   const [filter, setFilter] = useState<CatalogFilter>(initialFilter)
   const [stockSelection, setStockSelection] = useState<Record<string, string>>({})
+  const [stockEditor, setStockEditor] = useState<string | null>(null)
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [showCategories, setShowCategories] = useState(false)
   const [categoryNames, setCategoryNames] = useState({ uk: '', en: '' })
   const [categoryParent, setCategoryParent] = useState('')
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
   const [categoryBusy, setCategoryBusy] = useState(false)
+  const categoryFormId = useId()
   const [selected, setSelected] = useState<string[]>([])
   const [bulkAction, setBulkAction] = useState('')
   const [page, setPage] = useState(1)
@@ -248,6 +251,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     ...children.map(category => ({ category, label: `${categoryLabel(parent, language)} / ${categoryLabel(category, language)}` })),
   ])
   const editingCategory = categories.find(category => category.id === editingCategoryId)
+  const categoryDirty = !!editingCategory && (categoryNames.uk !== (editingCategory.name_uk ?? '') || categoryNames.en !== (editingCategory.name_en ?? ''))
   const editingProduct = products.find(product => product.id === draft?.id) ?? (openedProduct?.id === draft?.id ? openedProduct : null)
   const mantoSource = (savedMantoSource?.product_id === draft?.id ? savedMantoSource : null) ?? draft?.mantoSource
   const mantoLink = mantoProductLink(mantoSource?.snapshot.url)?.url
@@ -579,7 +583,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
   }
 
   const saveCategory = async () => {
-    if (!store || !token || categoryBusy) return
+    if (!store || !token || categoryBusy || (editingCategoryId && !categoryDirty)) return
     const name_uk = categoryNames.uk.trim() || null
     const name_en = categoryNames.en.trim() || null
     const name = name_uk ?? name_en
@@ -1006,7 +1010,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
         resetCategoryForm()
       }}>{t('Cancel')}</button>}
     </div>
-    <form className="category-manager__form" onSubmit={event => { event.preventDefault(); void saveCategory() }}>
+    <form id={categoryFormId} className="category-manager__form" onSubmit={event => { event.preventDefault(); void saveCategory() }}>
       <div className="category-manager__names">
         <label className="field">
           <span>{t('Name in Ukrainian')}</span>
@@ -1027,10 +1031,11 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
             {groups.map(({ parent }) => <option key={parent.id} value={parent.id}>{categoryLabel(parent, language)}</option>)}
           </select>
         </label>
-        <button type="submit" className="btn" disabled={categoryBusy}>{t(editingCategoryId ? 'Save' : categoryParent ? 'Create subcategory' : 'Create category')}</button>
-        {editingCategoryId && <button type="button" className="text-btn" disabled={categoryBusy} onClick={resetCategoryForm}>{t('Cancel')}</button>}
+        {!editingCategoryId && <button type="submit" className="btn" disabled={categoryBusy}>{t(categoryParent ? 'Create subcategory' : 'Create category')}</button>}
+        {editingCategoryId && !categoryDirty && <button type="button" className="text-btn" disabled={categoryBusy} onClick={resetCategoryForm}>{t('Cancel')}</button>}
       </div>
     </form>
+    <CrmSaveBar open={categoryDirty} form={categoryFormId} busy={categoryBusy} disabled={!token} onCancel={resetCategoryForm} />
     {!draft && <ul className="category-manager__list">{categoryOptions.map(({ category }) => {
       const used = categoryCounts && (categoryCounts[category.id] ?? 0)
       const reason = categoryDeleteReason(category)
@@ -1169,8 +1174,10 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
                 <button type="button" className="text-btn" data-edit-product={product.id} onClick={event => openProduct(product, event.currentTarget)}>{t('Edit')}</button>
                 {mantoRefreshButton(product.id)}
                 {variant.id && token && <VariantCostEditor productId={product.id} variantId={variant.id}
-                  cost={variant.variant_costs} rates={rates} token={token} onSaved={reloadCatalogue} />}
-                {variant.id && token && <StockAdjustment variantId={variant.id} token={token} reload={reloadCatalogue} />}
+                  cost={variant.variant_costs} rates={rates} token={token} onSaved={reloadCatalogue}
+                  active={!showCategories && stockEditor === `cost:${variant.id}`} onActivate={() => setStockEditor(`cost:${variant.id}`)} />}
+                {variant.id && token && <StockAdjustment variantId={variant.id} token={token} reload={reloadCatalogue}
+                  active={!showCategories && stockEditor === `stock:${variant.id}`} onActivate={() => setStockEditor(`stock:${variant.id}`)} />}
               </div>
             </li>
           })}
@@ -1404,13 +1411,13 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
                   onStackingChange={value => updateVariant(index, 'stackCustomerDiscount', value)} />
               </div>)}
           </div>
-          <div className="actions product-workspace__footer">
-            {draft.id && <button type="button" className="text-btn product-editor__delete product-workspace__footer-delete" disabled={saving || categoryBusy || refreshingManto} onClick={() => requestProductDeletion(draft.id!)}>
+          {draft.id && <div className="actions product-workspace__footer">
+            <button type="button" className="text-btn product-editor__delete product-workspace__footer-delete" disabled={saving || categoryBusy || refreshingManto} onClick={() => requestProductDeletion(draft.id!)}>
               {t(deleting ? 'Deleting…' : 'Delete product')}
-            </button>}
-            <button type="button" className="btn product-workspace__save" disabled={saving || categoryBusy || refreshingManto} onClick={() => void save()}>{t(saving && !deleting ? 'Saving…' : 'Save product')}</button>
-            <button type="button" className="btn btn--ghost" disabled={saving || categoryBusy} onClick={closeEditor}>{t('Cancel')}</button>
-          </div>
+            </button>
+          </div>}
+          <CrmSaveBar open={dirty && !showCategories && !deleting} busy={saving}
+            disabled={categoryBusy || refreshingManto || !token} onCancel={closeSavedEditor} onSave={() => void save()} />
         </section>}
       {mantoImportOpen && draft && <ImportMantoDialog onClose={() => setMantoImportOpen(false)} onImport={importManto} />}
       {productToDelete && <ConfirmationDialog

@@ -6,14 +6,18 @@ import { getThemeSettings, saveThemeSettings, themeSettingsChanged, type ThemeSe
 import type { StorefrontLanguageMode } from '../lib/storefrontLanguage'
 import { SettingsSectionHeading } from './SettingsSectionHeading'
 import { ToggleSwitch } from './ToggleSwitch'
+import { CrmSaveBar } from './CrmSaveBar'
 
-export function LanguageSettings({ heading }: { heading: { number: string; title: string } }) {
+type LanguageDraft = Pick<ThemeSettings, 'show_language_switch' | 'default_language'>
+
+export function LanguageSettings({ heading, active }: { heading: { number: string; title: string }; active: boolean }) {
   const { t } = useTranslation()
   const { store } = useStore()
   const { token } = useAuth()
   const storeId = store?.id
   const formId = useId()
-  const [draft, setDraft] = useState<Pick<ThemeSettings, 'show_language_switch' | 'default_language'> | null>(null)
+  const [draft, setDraft] = useState<LanguageDraft | null>(null)
+  const [baseline, setBaseline] = useState<LanguageDraft | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -22,20 +26,26 @@ export function LanguageSettings({ heading }: { heading: { number: string; title
     if (!storeId) return
     let active = true
     void getThemeSettings(storeId).then(({ show_language_switch, default_language }) => {
-      if (active) setDraft({ show_language_switch, default_language })
+      if (active) {
+        const settings = { show_language_switch, default_language }
+        setDraft(settings)
+        setBaseline(settings)
+      }
     }).catch(() => {
       if (active) setError('Could not load language settings.')
     })
     return () => { active = false }
   }, [storeId])
 
+  const dirty = !!draft && !!baseline && (draft.show_language_switch !== baseline.show_language_switch || draft.default_language !== baseline.default_language)
   const save = async () => {
-    if (!storeId || !token || !draft || saving) return
+    if (!storeId || !token || !draft || !dirty || saving) return
     setSaving(true)
     setSaved(false)
     setError('')
     try {
       await saveThemeSettings(storeId, token, draft)
+      setBaseline(draft)
       setSaved(true)
       window.dispatchEvent(new Event(themeSettingsChanged))
     } catch {
@@ -46,13 +56,7 @@ export function LanguageSettings({ heading }: { heading: { number: string; title
   }
 
   return <>
-    <SettingsSectionHeading {...heading} action={draft && (
-      <div className="settings-workspace__heading-actions">
-        <button type="submit" form={formId} className="btn" disabled={saving || !token}>
-          {t(saving ? 'Saving…' : 'Save')}
-        </button>
-      </div>
-    )} />
+    <SettingsSectionHeading {...heading} />
     {error && <p className="error" role="alert">{t(error)}</p>}
     {draft && <form id={formId} className="form" onSubmit={event => {
       event.preventDefault()
@@ -80,5 +84,10 @@ export function LanguageSettings({ heading }: { heading: { number: string; title
         <p className="success" role="status">{t('Saved')}</p>
       </div>}
     </form>}
+    <CrmSaveBar open={active && (dirty || saving)} form={formId} busy={saving} disabled={!token} onCancel={() => {
+      setDraft(baseline)
+      setError('')
+      setSaved(false)
+    }} />
   </>
 }

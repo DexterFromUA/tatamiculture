@@ -13,13 +13,15 @@ export function ThemeSettings() {
   const [draft, setDraft] = useState<Settings | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [, setSaved] = useState(false)
+  const [baseline, setBaseline] = useState<Settings | null>(null)
   const storeId = store?.id
 
   useEffect(() => {
     if (!storeId) return
     let active = true
-    void getThemeSettings(storeId).then(value => { if (active) setDraft(value) }).catch(cause => {
+    void getThemeSettings(storeId).then(value => {
+      if (active) { setDraft(value); setBaseline(value) }
+    }).catch(cause => {
       if (active) setError(`${t('Could not load theme settings.')} ${cause instanceof Error ? cause.message : ''}`)
     })
     return () => { active = false }
@@ -29,10 +31,9 @@ export function ThemeSettings() {
     if (!storeId || !token || !draft || busy) throw new Error('Settings are not ready.')
     setBusy(true)
     setError('')
-    setSaved(false)
     try {
       await saveThemeSettings(storeId, token, { show_theme_switch: draft.show_theme_switch, default_theme: draft.default_theme })
-      setSaved(true)
+      setBaseline(draft)
       window.dispatchEvent(new Event(themeSettingsChanged))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('Could not save theme settings.'))
@@ -40,7 +41,11 @@ export function ThemeSettings() {
     } finally { setBusy(false) }
   }
 
-  useStorefrontSettingsSave('ThemeSettings.tsx', save)
+  useStorefrontSettingsSave('ThemeSettings.tsx', {
+    dirty: !!draft && !!baseline && (draft.show_theme_switch !== baseline.show_theme_switch || draft.default_theme !== baseline.default_theme),
+    save,
+    discard: () => { setDraft(baseline); setError('') },
+  })
 
   return <section className="settings-card">
     <header className="banner-settings__header"><h3>{t('Storefront theme')}</h3></header>
@@ -50,11 +55,10 @@ export function ThemeSettings() {
       <label className="field switch-field">
         <ToggleSwitch checked={draft.show_theme_switch} disabled={busy} onChange={event => {
           setDraft({ ...draft, show_theme_switch: event.target.checked })
-          setSaved(false)
         }} />
         {t('Show theme switch next to language')}
       </label>
-      <label className="field"><span>{t('Default theme')}</span><select value={draft.default_theme} onChange={event => { setDraft({ ...draft, default_theme: event.target.value as ThemeMode }); setSaved(false) }}>
+      <label className="field"><span>{t('Default theme')}</span><select value={draft.default_theme} onChange={event => setDraft({ ...draft, default_theme: event.target.value as ThemeMode })}>
         <option value="system">{t('System theme')}</option><option value="light">{t('Light theme')}</option><option value="dark">{t('Dark theme')}</option>
       </select></label>
       <p className="muted">{t('Visitors’ saved choices take priority. When the switch is hidden, everyone uses the default theme.')}</p>

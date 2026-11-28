@@ -5,6 +5,7 @@ import { useStore } from '../context/StoreContext'
 import { SupabaseError, supabaseRequest } from '../lib/supabase'
 import { ToggleSwitch } from '../components/ToggleSwitch'
 import { SettingsSectionHeading } from '../components/SettingsSectionHeading'
+import { CrmSaveBar } from '../components/CrmSaveBar'
 
 type Warehouse = { ref: string; name: string }
 type City = Warehouse & { area: string }
@@ -40,13 +41,14 @@ const blank = (storeId: string): Settings => ({
   delivery_payer: 'RECIPIENT',
 })
 
-export function DeliverySettingsPage({ heading }: { heading?: { number: string; title: string } }) {
+export function DeliverySettingsPage({ heading, active = true }: { heading?: { number: string; title: string }; active?: boolean }) {
   const { store } = useStore()
   const { token, user } = useAuth()
   const { t } = useTranslation()
   const automationDescriptionId = useId()
   const formId = useId()
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [baseline, setBaseline] = useState<Settings | null>(null)
   const [cities, setCities] = useState<City[] | null>(null)
   const [warehouses, setWarehouses] = useState<Warehouse[] | null>(null)
   const [directoryError, setDirectoryError] = useState<string | null>(null)
@@ -79,7 +81,7 @@ export function DeliverySettingsPage({ heading }: { heading?: { number: string; 
       const rows = await load(fields)
       return rows[0] ?? blank(storeId)
     }).then(result => {
-      if (!controller.signal.aborted) setSettings(result)
+      if (!controller.signal.aborted) { setSettings(result); setBaseline(result) }
     }).catch(cause => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load settings')
     })
@@ -117,16 +119,11 @@ export function DeliverySettingsPage({ heading }: { heading?: { number: string; 
     return () => controller.abort()
   }, [cityRef])
 
-  const saveAction = <div className="settings-workspace__heading-actions">
-    {saved && <p className="success" role="status">{t('Saved')}</p>}
-    <button type="submit" form={formId} className="btn" disabled={saving || !settings || !token}>
-      {t(saving ? 'Saving…' : 'Save')}
-    </button>
-  </div>
-  const header = heading ? <SettingsSectionHeading {...heading} action={saveAction} /> : (
+  const confirmation = saved && <p className="success" role="status">{t('Saved')}</p>
+  const header = heading ? <SettingsSectionHeading {...heading} action={confirmation} /> : (
     <header className="page-head page-head--row">
       <div><p className="eyebrow">{t('Shipping')}</p><h1>{t('Nova Poshta settings')}</h1></div>
-      {saveAction}
+      {confirmation}
     </header>
   )
 
@@ -153,8 +150,9 @@ export function DeliverySettingsPage({ heading }: { heading?: { number: string; 
     update({ city_name: name, city_ref: ref, warehouse_name: '', warehouse_ref: '' })
   }
 
+  const dirty = JSON.stringify(settings) !== JSON.stringify(baseline)
   const save = async () => {
-    if (!token || saving) return
+    if (!token || !dirty || saving) return
     setError(null)
     setSaved(false)
     setSaving(true)
@@ -162,6 +160,7 @@ export function DeliverySettingsPage({ heading }: { heading?: { number: string; 
       await supabaseRequest('/rest/v1/delivery_settings?on_conflict=store_id', {
         method: 'POST', token, headers: { Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify(settings),
       })
+      setBaseline(settings)
       setSaved(true)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save settings')
@@ -252,6 +251,16 @@ export function DeliverySettingsPage({ heading }: { heading?: { number: string; 
           <p className="muted">{t('The declared value is set automatically from the order total when the TTN is created.')}</p>
         </form>
       </section>
+      <CrmSaveBar open={active && (dirty || saving)} form={formId} busy={saving} disabled={!token} onCancel={() => {
+        if (baseline?.city_ref !== cityRef) setWarehouses(null)
+        if (baseline?.city_name !== settings.city_name || baseline?.city_ref !== cityRef) {
+          setCities(null)
+          setDirectoryError(null)
+        }
+        setError(null)
+        setSaved(false)
+        setSettings(baseline)
+      }} />
     </section>
   )
 }

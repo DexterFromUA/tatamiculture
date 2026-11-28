@@ -15,7 +15,6 @@ export function CatalogImportSettings() {
   const [autoFill, setAutoFill] = useState(false)
   const [discount, setDiscount] = useState('')
   const [busy, setBusy] = useState(false)
-  const [, setSaved] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -40,12 +39,10 @@ export function CatalogImportSettings() {
     }
     setBusy(true)
     setError('')
-    setSaved(false)
     try {
       await saveCatalogImportSettings(storeId, token, next)
       setSettings(next)
       setDiscount(String(next.cost_discount_percent))
-      setSaved(true)
     } catch {
       setError('Could not save import cost settings.')
       throw new Error('Could not save import cost settings.')
@@ -54,7 +51,16 @@ export function CatalogImportSettings() {
     }
   }
 
-  useStorefrontSettingsSave('CatalogImportSettings.tsx', save)
+  useStorefrontSettingsSave('CatalogImportSettings.tsx', {
+    dirty: !!settings && (autoFill !== settings.auto_fill_cost || (autoFill && discount !== String(settings.cost_discount_percent))),
+    save,
+    discard: () => {
+      if (!settings) return
+      setAutoFill(settings.auto_fill_cost)
+      setDiscount(String(settings.cost_discount_percent))
+      setError('')
+    },
+  })
 
   return <section className="settings-card">
     <header className="banner-settings__header"><h3>{t('Cost on import')}</h3></header>
@@ -63,7 +69,6 @@ export function CatalogImportSettings() {
       <label className="field switch-field">
         <ToggleSwitch checked={autoFill} disabled={busy} onChange={event => {
           setAutoFill(event.target.checked)
-          setSaved(false)
         }} />
         {t('Fill in the cost automatically')}
       </label>
@@ -72,7 +77,6 @@ export function CatalogImportSettings() {
         <input type="number" min="0" max="100" step="0.01" required value={discount}
           disabled={!autoFill || busy} onChange={event => {
             setDiscount(event.target.value)
-            setSaved(false)
           }} />
       </label>
 

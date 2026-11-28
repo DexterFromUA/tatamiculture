@@ -13,13 +13,15 @@ export function ContactSettings() {
   const [draft, setDraft] = useState<StorefrontContacts | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [, setSaved] = useState(false)
+  const [baseline, setBaseline] = useState<StorefrontContacts | null>(null)
   const storeId = store?.id
 
   useEffect(() => {
     if (!storeId) return
     let active = true
-    void getStorefrontContacts(storeId).then(value => { if (active) setDraft(value) })
+    void getStorefrontContacts(storeId).then(value => {
+      if (active) { setDraft(value); setBaseline(value) }
+    })
       .catch(() => { if (active) setError(t('Could not load contacts.')) })
     return () => { active = false }
   }, [storeId, t])
@@ -34,14 +36,13 @@ export function ContactSettings() {
     }
     setBusy(true)
     setError('')
-    setSaved(false)
     try {
       await supabaseRequest('/rest/v1/storefront_contacts?on_conflict=store_id', {
         method: 'POST', token, headers: { Prefer: 'resolution=merge-duplicates' },
         body: JSON.stringify({ store_id: storeId, email, instagram_url }),
       })
       setDraft({ email, instagram_url })
-      setSaved(true)
+      setBaseline({ email, instagram_url })
       window.dispatchEvent(new Event(contactsChanged))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('Could not save contacts.'))
@@ -51,15 +52,19 @@ export function ContactSettings() {
     }
   }
 
-  useStorefrontSettingsSave('ContactSettings.tsx', save)
+  useStorefrontSettingsSave('ContactSettings.tsx', {
+    dirty: !!draft && !!baseline && (draft.email !== baseline.email || draft.instagram_url !== baseline.instagram_url),
+    save,
+    discard: () => { setDraft(baseline); setError('') },
+  })
 
   return <section className="settings-card">
     <header className="banner-settings__header"><h3>{t('Store contacts')}</h3></header>
     <p className="muted">{t('These contacts appear at the bottom of the store.')}</p>
     {error && <p className="error" role="alert">{error}</p>}
     {draft && <form onSubmit={event => event.preventDefault()}>
-      <label className="field"><span>{t('Email')}</span><input type="email" maxLength={254} value={draft.email} onChange={event => { setDraft({ ...draft, email: event.target.value }); setSaved(false) }} /></label>
-      <label className="field"><span>{t('Instagram profile URL')}</span><input type="url" maxLength={500} value={draft.instagram_url} onChange={event => { setDraft({ ...draft, instagram_url: event.target.value }); setSaved(false) }} /></label>
+      <label className="field"><span>{t('Email')}</span><input type="email" maxLength={254} value={draft.email} onChange={event => setDraft({ ...draft, email: event.target.value })} /></label>
+      <label className="field"><span>{t('Instagram profile URL')}</span><input type="url" maxLength={500} value={draft.instagram_url} onChange={event => setDraft({ ...draft, instagram_url: event.target.value })} /></label>
 
     </form>}
   </section>

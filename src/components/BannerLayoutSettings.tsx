@@ -29,12 +29,14 @@ function bounded(value: number, min: number, max: number) {
   return Math.round(Math.max(min, Math.min(max, value)))
 }
 
-export function BannerLayoutSettings({ banner, storeName, images, files, busy, onChange }: {
+export function BannerLayoutSettings({ banner, storeName, images, files, busy, intervalInput, onIntervalInputChange, onChange }: {
   banner: Banner
   storeName: string
   images: BannerImage[]
   files: File[]
   busy: boolean
+  intervalInput: string | null
+  onIntervalInputChange: (value: string | null) => void
   onChange: (layout: Partial<BannerLayout>) => void
 }) {
   const { t, i18n } = useTranslation()
@@ -44,7 +46,6 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   const currentDevice = bannerDeviceForWidth(windowSize.width)
   const [device, setDevice] = useState<BannerDevice>(currentDevice)
   const [slide, setSlide] = useState(0)
-  const [intervalInput, setIntervalInput] = useState<string | null>(null)
   const [localSlides, setLocalSlides] = useState<BannerImage[]>([])
   const [fallbackSlides, setFallbackSlides] = useState<BannerImage[]>([])
   const [metrics, setMetrics] = useState({ scale: 0, height: 0, bannerHeight: 400 })
@@ -266,7 +267,7 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
     {showMedia && <div className="banner-layout__slideshow">
       <label className="switch-field">
         <ToggleSwitch checked={autoplay} onChange={event => {
-          setIntervalInput(null)
+          onIntervalInputChange(null)
           onChange({ autoplay_slides: event.target.checked })
         }} />
         {t('Automatically advance banner slides')}
@@ -278,7 +279,7 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
             value={intervalInput ?? interval}
             onChange={event => {
               const input = event.currentTarget
-              setIntervalInput(input.value)
+              onIntervalInputChange(input.value)
               if (input.validity.valid) onChange({ slide_interval_seconds: input.valueAsNumber })
             }} />
         </label>

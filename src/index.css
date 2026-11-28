@@ -1635,8 +1635,23 @@ textarea {
 .settings-workspace__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 24px; margin-bottom: 12px; border: 1px solid var(--crm-border); background: var(--card); }
 .settings-workspace__heading h2 { margin: 0; font-size: 1.4rem; }
 .settings-workspace__heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.settings-workspace__heading-actions .btn { min-height: 36px; padding: 6px 12px; font-size: .85rem; }
 .settings-workspace__heading-actions .success { margin: 0; }
+.crm-save-bar {
+  position: fixed; z-index: 24; inset: auto 12px max(12px, env(safe-area-inset-bottom)) 12px;
+  max-width: 540px; margin-inline: auto; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px 16px; padding: 12px; border: 1px solid var(--line);
+  color: var(--ink); background: var(--card); box-shadow: var(--shadow);
+  animation: crm-save-bar-in .2s ease-out both;
+}
+.crm-save-bar__status { font-size: .85rem; font-weight: 600; }
+.crm-save-bar__actions { display: flex; gap: 8px; margin-inline-start: auto; }
+.crm-save-bar .btn { min-height: 44px; padding: 8px 12px; font-size: .85rem; }
+.main:has(.crm-save-bar) { padding-bottom: 116px; }
+.order-drawer__body:has(.crm-save-bar) { padding-bottom: 116px; }
+.shell--standalone .crm-save-bar { bottom: calc(var(--app-tab-height) + env(safe-area-inset-bottom) + 12px); }
+.shell--standalone .order-drawer .crm-save-bar { bottom: max(12px, env(safe-area-inset-bottom)); }
+@keyframes crm-save-bar-in { from { transform: translateY(calc(100% + 16px)); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .crm-save-bar { animation: none; } }
 .settings-workspace__storefront, .settings-workspace__notifications { display: grid; gap: 12px; }
 .crm-audit__filters { align-items: center; margin-bottom: 16px; }
 .crm-audit__filters .btn { min-height: 44px; }
@@ -2487,7 +2502,6 @@ input[type="date"] { color-scheme: light; }
   .variant-editor__controls > .variant-editor__remove { grid-area: auto; }
 }
 .product-workspace__footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; padding: 18px clamp(18px, 3vw, 28px); border: 1px solid var(--crm-border); background: var(--card); }
-.product-workspace__footer .product-workspace__save { min-height: 40px; padding: 8px 14px; font-size: .85rem; }
 .product-workspace__footer-delete { padding-block: 8px; }
 @media (max-width: 700px) {
   .product-workspace__pricing { grid-template-columns: 1fr; }

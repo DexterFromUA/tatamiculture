@@ -5,6 +5,7 @@ import { useStore } from '../context/StoreContext'
 import { getPaymentSettings, paymentMethods, savePaymentSettings, setPaymentTestMode, type PaymentMethodSettings } from '../lib/paymentMethods'
 import { SettingsSectionHeading } from './SettingsSectionHeading'
 import { ToggleSwitch } from './ToggleSwitch'
+import { CrmSaveBar } from './CrmSaveBar'
 
 export function PaymentSettings({ heading }: { heading: { number: string; title: string } }) {
   const { t } = useTranslation()
@@ -76,9 +77,6 @@ export function PaymentSettings({ heading }: { heading: { number: string; title:
             disabled={busy || modeBusy || !token} onChange={event => void changeMode(event.target.checked)} />
           {t(testMode === null ? 'Provider defaults' : testMode ? 'Test mode' : 'Live mode')}
         </label>
-        <button type="button" className="btn" disabled={!dirty || busy || modeBusy || !token} onClick={() => void save()}>
-          {t(busy ? 'Saving…' : 'Save')}
-        </button>
       </div>
     )} />
     <section className="settings-card payment-settings">
@@ -104,5 +102,10 @@ export function PaymentSettings({ heading }: { heading: { number: string; title:
         {!paymentMethods.some(({ field, configured }) => configured && draft[field]) && <p className="muted">{t('With no payment methods available, customers cannot place orders.')}</p>}
       </>}
     </section>
+    <CrmSaveBar open={!!dirty || busy} busy={busy} disabled={modeBusy || !token} onSave={() => void save()} onCancel={() => {
+      setDraft(saved)
+      setError('')
+      setConfirmed(false)
+    }} />
   </>
 }
