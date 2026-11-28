@@ -31,6 +31,8 @@ const uk = {
   'Media only': 'Лише медіа',
   'Banner images and videos': 'Зображення та відео банера',
   'Show images and videos in full': 'Показувати зображення та відео повністю',
+  'Automatically advance banner slides': 'Автоматично перемикати слайди',
+  'Image display time (seconds)': 'Час показу зображення, с',
   'Advanced banner settings': 'Розширені налаштування банера',
   'Preview screen': 'Екран для попереднього перегляду',
   Desktop: 'Компʼютер',

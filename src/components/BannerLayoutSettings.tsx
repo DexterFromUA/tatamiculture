@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
-import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
+import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerSlideInterval, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
 import { StorefrontBanner } from './StorefrontBanner'
 import { ToggleSwitch } from './ToggleSwitch'
 
@@ -39,6 +39,7 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   const currentDevice = bannerDeviceForWidth(windowSize.width)
   const [device, setDevice] = useState<BannerDevice>(currentDevice)
   const [slide, setSlide] = useState(0)
+  const [intervalInput, setIntervalInput] = useState<string | null>(null)
   const [localSlides, setLocalSlides] = useState<BannerImage[]>([])
   const [fallbackSlides, setFallbackSlides] = useState<BannerImage[]>([])
   const [metrics, setMetrics] = useState({ scale: 0, height: 0, bannerHeight: 400 })
@@ -56,6 +57,8 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   const textShare = banner[ratioKey] ?? bannerTextShare.default
   const contentMode = bannerContentMode(banner, device)
   const showMedia = contentMode !== 'text'
+  const autoplay = banner.autoplay_slides !== false
+  const interval = banner.slide_interval_seconds ?? bannerSlideInterval.default
   const needsFallback = showMedia && images.length === 0 && files.length === 0
   const slides = showMedia ? (needsFallback ? fallbackSlides : [...images, ...localSlides]) : []
   const media = slides.length ? slides[slide % slides.length] : undefined
@@ -188,6 +191,27 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
       <ToggleSwitch checked={banner.show_full_media !== false} onChange={event => onChange({ show_full_media: event.target.checked })} />
       {t('Show images and videos in full')}
     </label>}
+    {showMedia && <div className="banner-layout__slideshow">
+      <label className="switch-field">
+        <ToggleSwitch checked={autoplay} onChange={event => {
+          setIntervalInput(null)
+          onChange({ autoplay_slides: event.target.checked })
+        }} />
+        {t('Automatically advance banner slides')}
+      </label>
+      {autoplay && <form onSubmit={event => event.preventDefault()}>
+        <label className="field">
+          <span>{t('Image display time (seconds)')}</span>
+          <input type="number" inputMode="numeric" required min={bannerSlideInterval.min} max={bannerSlideInterval.max} step={1}
+            value={intervalInput ?? interval}
+            onChange={event => {
+              const input = event.currentTarget
+              setIntervalInput(input.value)
+              if (input.validity.valid) onChange({ slide_interval_seconds: input.valueAsNumber })
+            }} />
+        </label>
+      </form>}
+    </div>}
     <div className="banner-layout__frame" ref={frame} style={{ maxWidth: viewportWidth, height: metrics.height || 240 }}>
       <div className="banner-layout__canvas" ref={canvas} style={{
         width: viewportWidth, transform: `scale(${metrics.scale || 1})`,

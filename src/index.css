@@ -1673,6 +1673,9 @@ textarea {
 .banner-layout__color { font-size: .85rem; }
 .banner-layout__color input { width: 44px; height: 40px; padding: 3px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
 .banner-layout__media-fit { margin-bottom: 8px; }
+.banner-layout__slideshow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+.banner-layout__slideshow .field { margin: 0; }
+.banner-layout__slideshow input[type="number"] { width: 100%; max-width: 110px; }
 .banner-layout__frame { position: relative; width: 100%; margin-inline: auto; overflow: hidden; border: 1px solid var(--line); background: var(--paper); }
 .banner-layout__canvas { position: absolute; inset: 0 auto auto 0; transform-origin: top left; background: var(--paper); }
 .banner-layout__topbar, .banner-layout__main { width: min(1100px, calc(100% - 32px)); margin-inline: auto; }

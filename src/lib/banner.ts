@@ -4,6 +4,7 @@ export const defaultBannerTitle = 'Defend yourself'
 export const bannerIcon = '/tatami-mark-transparent.png'
 export const bannerSizeLimits = { minWidth: 50, maxWidth: 100, minHeight: 140, maxHeight: 1600 }
 export const bannerTextShare = { min: 20, max: 80, default: 50 }
+export const bannerSlideInterval = { min: 2, max: 60, default: 5 }
 export type BannerDevice = 'desktop' | 'mobile'
 export type BannerContentMode = 'text' | 'both' | 'media'
 export type BannerLayout = {
@@ -18,6 +19,8 @@ export type BannerLayout = {
   show_full_media: boolean
   desktop_content_mode: BannerContentMode | null
   mobile_content_mode: BannerContentMode | null
+  autoplay_slides: boolean
+  slide_interval_seconds: number
 }
 
 export type Banner = Partial<BannerLayout> & {
