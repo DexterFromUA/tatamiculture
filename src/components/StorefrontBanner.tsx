@@ -1,15 +1,14 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import { bannerTextColor, bannerTextShare, bannerTextVisible, defaultBannerTitle, type Banner } from '../lib/banner'
+import { bannerTextColor, bannerTextShare, defaultBannerTitle, type Banner, type BannerContentMode } from '../lib/banner'
 
-export function StorefrontBanner({ banner, storeName, language, children, headerRef }: {
+export function StorefrontBanner({ banner, contentMode, storeName, language, children, headerRef }: {
   banner?: Banner | null
+  contentMode: BannerContentMode
   storeName: string
   language: 'uk' | 'en'
   children: ReactNode
   headerRef?: Ref<HTMLElement>
 }) {
-  const showDesktopText = bannerTextVisible(banner, 'desktop')
-  const showMobileText = bannerTextVisible(banner, 'mobile')
   const kicker = banner?.[`kicker_${language}`]?.trim()
   const title = banner?.[`title_${language}`]?.trim()
   const description = banner?.[`description_${language}`]?.trim()
@@ -35,8 +34,8 @@ export function StorefrontBanner({ banner, storeName, language, children, header
   } as CSSProperties
 
   return <div className="storefront-banner">
-    <header ref={headerRef} className="storefront-hero" style={style} data-desktop-text={showDesktopText} data-mobile-text={showMobileText}>
-      {(showDesktopText || showMobileText) && <div className="storefront-hero__copy">
+    <header ref={headerRef} className="storefront-hero" style={style} data-content-mode={contentMode}>
+      {contentMode !== 'media' && <div className="storefront-hero__copy">
         {kicker && <span className="storefront-kicker">{kicker}</span>}
         <h1><span className="storefront-hero__brand">{storeName}</span><span lang={title ? undefined : 'en'}> / {title || defaultBannerTitle}</span></h1>
         {description && <p>{description}</p>}

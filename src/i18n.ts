@@ -24,8 +24,11 @@ const uk = {
 
   'Enter 9 digits after +380.': 'Введіть 9 цифр після +380.',
   'Storefront theme': 'Тема вітрини',
-  'Show banner text on desktop': 'Показувати текст банера на компʼютері',
-  'Show banner text on mobile': 'Показувати текст банера на телефоні',
+  'Desktop banner content': 'Вміст банера на компʼютері',
+  'Mobile banner content': 'Вміст банера на телефоні',
+  'Text only': 'Лише текст',
+  'Text and media': 'Текст і медіа',
+  'Media only': 'Лише медіа',
   'Banner images and videos': 'Зображення та відео банера',
   'Show images and videos in full': 'Показувати зображення та відео повністю',
   'Advanced banner settings': 'Розширені налаштування банера',

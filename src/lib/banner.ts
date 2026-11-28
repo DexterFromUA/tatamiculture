@@ -5,6 +5,7 @@ export const bannerIcon = '/tatami-mark-transparent.png'
 export const bannerSizeLimits = { minWidth: 50, maxWidth: 100, minHeight: 140, maxHeight: 1600 }
 export const bannerTextShare = { min: 20, max: 80, default: 50 }
 export type BannerDevice = 'desktop' | 'mobile'
+export type BannerContentMode = 'text' | 'both' | 'media'
 export type BannerLayout = {
   custom_size_enabled: boolean
   desktop_width_percent: number | null
@@ -15,11 +16,14 @@ export type BannerLayout = {
   mobile_text_percent: number | null
   background_color: string | null
   show_full_media: boolean
+  desktop_content_mode: BannerContentMode | null
+  mobile_content_mode: BannerContentMode | null
 }
 
 export type Banner = Partial<BannerLayout> & {
   store_id: string
   enabled: boolean
+  content_mode?: BannerContentMode | null
   show_text: boolean
   show_desktop_text?: boolean | null
   show_mobile_text?: boolean | null
@@ -34,8 +38,14 @@ export type Banner = Partial<BannerLayout> & {
   description_en: string
 }
 
-export function bannerTextVisible(banner: Banner | null | undefined, device: BannerDevice) {
-  return banner?.[`show_${device}_text`] ?? (banner?.show_text !== false)
+export function bannerDeviceForWidth(width: number): BannerDevice {
+  return width <= 700 ? 'mobile' : 'desktop'
+}
+
+export function bannerContentMode(banner: Banner | null | undefined, device: BannerDevice): BannerContentMode {
+  if (!banner?.custom_size_enabled) return 'both'
+  const showText = banner?.[`show_${device}_text`] ?? banner?.show_text ?? true
+  return banner?.[`${device}_content_mode`] ?? banner?.content_mode ?? (showText ? 'both' : 'media')
 }
 
 export function bannerTextColor(background: string) {

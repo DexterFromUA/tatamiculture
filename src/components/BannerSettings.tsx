@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
 import { useStore } from '../context/StoreContext'
-import { bannerImages, bannerTextVisible, defaultBannerTitle, type Banner, type BannerImage } from '../lib/banner'
+import { bannerContentMode, bannerImages, defaultBannerTitle, type Banner, type BannerImage } from '../lib/banner'
 import { LocalImagePreview } from './LocalImagePreview'
 import { BannerLayoutSettings } from './BannerLayoutSettings'
 import { ToggleSwitch } from './ToggleSwitch'
@@ -20,11 +20,6 @@ const textFields = [
   { key: 'description', label: 'Banner description', maxLength: 240 },
 ] as const
 
-const textSwitches = [
-  { device: 'desktop', label: 'Show banner text on desktop' },
-  { device: 'mobile', label: 'Show banner text on mobile' },
-] as const
-
 export function BannerSettings() {
   const { store } = useStore()
   const { token } = useAuth()
@@ -39,7 +34,7 @@ export function BannerSettings() {
   const [, setSaved] = useState(false)
   const existingImages = bannerImages(banner)
   const keptImages = existingImages.filter(image => !removedUrls.includes(image.url))
-  const showText = bannerTextVisible(banner, 'desktop') || bannerTextVisible(banner, 'mobile')
+  const showText = bannerContentMode(banner, 'desktop') !== 'media' || bannerContentMode(banner, 'mobile') !== 'media'
   useEffect(() => {
     if (!store || !token) return
     let cancelled = false
@@ -131,13 +126,6 @@ export function BannerSettings() {
           </li>)}
         </ol>}
       </div>
-      {textSwitches.map(({ device, label }) => <label key={device} className="switch-field banner-settings__visibility">
-        <ToggleSwitch checked={bannerTextVisible(banner, device)} disabled={busy} onChange={event => {
-          setBanner({ ...banner, [`show_${device}_text`]: event.target.checked })
-          setSaved(false)
-        }} />
-        {t(label)}
-      </label>)}
       {showText && <div className="banner-settings__languages">
         {(['uk', 'en'] as const).map(language => <fieldset className="banner-settings__language" key={language} disabled={busy}>
           <legend>{language === 'uk' ? t('Ukrainian') : t('English')}</legend>

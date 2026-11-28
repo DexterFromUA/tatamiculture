@@ -1,12 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
-import { bannerIcon, bannerSizeLimits, bannerTextShare, bannerTextVisible, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
+import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
 import { StorefrontBanner } from './StorefrontBanner'
 import { ToggleSwitch } from './ToggleSwitch'
 
 const viewports = { desktop: 1280, mobile: 390 }
 const { minWidth, maxWidth, minHeight, maxHeight } = bannerSizeLimits
+const contentOptions = [
+  { mode: 'text', label: 'Text only' },
+  { mode: 'both', label: 'Text and media' },
+  { mode: 'media', label: 'Media only' },
+] as const
+const contentDevices = [
+  { device: 'desktop', label: 'Desktop banner content' },
+  { device: 'mobile', label: 'Mobile banner content' },
+] as const
 
 function readWindowSize() {
   return { width: document.documentElement.clientWidth, viewport: window.innerWidth }
@@ -25,8 +34,9 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   onChange: (layout: Partial<BannerLayout>) => void
 }) {
   const { t, i18n } = useTranslation()
+  const contentSwitchId = useId()
   const [windowSize, setWindowSize] = useState(readWindowSize)
-  const currentDevice = windowSize.width <= 700 ? 'mobile' : 'desktop'
+  const currentDevice = bannerDeviceForWidth(windowSize.width)
   const [device, setDevice] = useState<BannerDevice>(currentDevice)
   const [slide, setSlide] = useState(0)
   const [localSlides, setLocalSlides] = useState<BannerImage[]>([])
@@ -44,8 +54,10 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   const width = banner[widthKey] ?? 100
   const height = banner[heightKey] ?? metrics.bannerHeight
   const textShare = banner[ratioKey] ?? bannerTextShare.default
-  const needsFallback = images.length === 0 && files.length === 0
-  const slides = needsFallback ? fallbackSlides : [...images, ...localSlides]
+  const contentMode = bannerContentMode(banner, device)
+  const showMedia = contentMode !== 'text'
+  const needsFallback = showMedia && images.length === 0 && files.length === 0
+  const slides = showMedia ? (needsFallback ? fallbackSlides : [...images, ...localSlides]) : []
   const media = slides.length ? slides[slide % slides.length] : undefined
 
   useEffect(() => () => drag.current?.abort(), [device, busy])
@@ -124,6 +136,22 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   }
 
   return <fieldset className="banner-layout" disabled={busy}>
+    <div className="banner-layout__content-devices">
+      {contentDevices.map(({ device: contentDevice, label }) => {
+        const mode = bannerContentMode(banner, contentDevice)
+        return <fieldset key={contentDevice} className="banner-layout__content" data-device={contentDevice}>
+          <legend>{t(label)}</legend>
+          <div className="banner-layout__content-options" data-mode={mode}>
+            {contentOptions.map(option => <label key={option.mode}>
+              <input type="radio" className="sr-only" name={`${contentSwitchId}-${contentDevice}`} value={option.mode}
+                checked={mode === option.mode}
+                onChange={() => onChange({ [`${contentDevice}_content_mode`]: option.mode })} />
+              <span>{t(option.label)}</span>
+            </label>)}
+          </div>
+        </fieldset>
+      })}
+    </div>
     <div className="banner-layout__toolbar">
       <div className="banner-layout__devices" role="group" aria-label={t('Preview screen')}>
         <button type="button" className="btn btn--ghost" aria-pressed={device === 'desktop'} onClick={() => setDevice('desktop')}>{t('Desktop')}</button>
@@ -147,7 +175,7 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
         <span>{t('Banner height')} · {height} px</span>
         <input type="range" min={minHeight} max={maxHeight} value={bounded(height, minHeight, maxHeight)} onChange={event => onChange({ [heightKey]: event.target.valueAsNumber })} />
       </label>
-      {bannerTextVisible(banner, device) && <label className="field">
+      {contentMode === 'both' && <label className="field">
         <span>{t('Text {{text}}% · Media {{media}}%', { text: textShare, media: 100 - textShare })}</span>
         <input type="range" min={bannerTextShare.min} max={bannerTextShare.max} value={textShare}
           onChange={event => onChange({ [ratioKey]: event.target.valueAsNumber })} />
@@ -156,10 +184,10 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
         onClick={() => onChange({ [widthKey]: null, [heightKey]: null, [ratioKey]: null })}>{t('Reset size')}</button>
     </div>
 
-    <label className="switch-field banner-layout__media-fit">
+    {showMedia && <label className="switch-field banner-layout__media-fit">
       <ToggleSwitch checked={banner.show_full_media !== false} onChange={event => onChange({ show_full_media: event.target.checked })} />
       {t('Show images and videos in full')}
-    </label>
+    </label>}
     <div className="banner-layout__frame" ref={frame} style={{ maxWidth: viewportWidth, height: metrics.height || 240 }}>
       <div className="banner-layout__canvas" ref={canvas} style={{
         width: viewportWidth, transform: `scale(${metrics.scale || 1})`,
@@ -167,12 +195,12 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
       } as CSSProperties}>
         <div className="banner-layout__topbar">{storeName}</div>
         <div className="banner-layout__main">
-          <StorefrontBanner banner={banner} storeName={storeName} language={i18n.resolvedLanguage === 'en' ? 'en' : 'uk'} headerRef={hero}>
-            <div className={`storefront-hero__image${media ? '' : ' storefront-hero__image--site-icon'}`}>
+          <StorefrontBanner banner={banner} contentMode={contentMode} storeName={storeName} language={i18n.resolvedLanguage === 'en' ? 'en' : 'uk'} headerRef={hero}>
+            {showMedia && <div className={`storefront-hero__image${media ? '' : ' storefront-hero__image--site-icon'}`}>
               {media?.type === 'video'
                 ? <video src={media.url} muted playsInline preload="metadata" />
                 : <img src={media?.url ?? bannerIcon} alt="" />}
-            </div>
+            </div>}
             <button type="button" className="banner-layout__handle" aria-label={t('Resize banner')}
               onPointerDown={startResize}
               onKeyDown={event => {
