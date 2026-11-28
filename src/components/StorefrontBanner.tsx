@@ -1,9 +1,10 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import { bannerTextColor, bannerTextShare, defaultBannerTitle, type Banner, type BannerContentMode } from '../lib/banner'
+import { bannerTextColor, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, defaultBannerTitle, type Banner, type BannerContentMode, type BannerDevice } from '../lib/banner'
 
-export function StorefrontBanner({ banner, contentMode, storeName, language, children, headerRef }: {
+export function StorefrontBanner({ banner, contentMode, device, storeName, language, children, headerRef }: {
   banner?: Banner | null
   contentMode: BannerContentMode
+  device: BannerDevice
   storeName: string
   language: 'uk' | 'en'
   children: ReactNode
@@ -18,6 +19,13 @@ export function StorefrontBanner({ banner, contentMode, storeName, language, chi
   const desktopText = layout?.desktop_text_percent ?? bannerTextShare.default
   const mobileText = layout?.mobile_text_percent ?? bannerTextShare.default
   const mobileMedia = 100 - mobileText
+  const overlay = contentMode === 'both' && layout?.[`${device}_text_overlay`] === true
+  const overlayBackground = layout?.text_overlay_background_color ?? bannerTextOverlayBackground.color
+  const overlayOpacity = layout?.text_overlay_background_enabled === false
+    ? 0
+    : 100 - (layout?.text_overlay_background_transparency ?? bannerTextOverlayBackground.transparency)
+  const textX = layout?.[`${device}_text_x_percent`] ?? bannerTextPosition.default
+  const textY = layout?.[`${device}_text_y_percent`] ?? bannerTextPosition.default
   const style = {
     '--banner-desktop-width': layout?.desktop_width_percent == null ? undefined : `${layout.desktop_width_percent}%`,
     '--banner-mobile-width': layout?.mobile_width_percent == null ? undefined : `${layout.mobile_width_percent}%`,
@@ -31,16 +39,23 @@ export function StorefrontBanner({ banner, contentMode, storeName, language, chi
     '--banner-ink': background ? bannerTextColor(background) : undefined,
     '--banner-media-fit': showFullMedia ? 'contain' : 'cover',
     '--banner-slide-start-scale': showFullMedia ? .96 : 1.06,
+    '--banner-text-left': overlay ? `${textX}fr` : undefined,
+    '--banner-text-right': overlay ? `${bannerTextPosition.max - textX}fr` : undefined,
+    '--banner-text-top': overlay ? `${textY}fr` : undefined,
+    '--banner-text-bottom': overlay ? `${bannerTextPosition.max - textY}fr` : undefined,
+    '--banner-overlay-background': overlay ? `color-mix(in srgb, ${overlayBackground} ${overlayOpacity}%, transparent)` : undefined,
+    '--banner-overlay-ink': overlay && overlayOpacity >= 50 ? bannerTextColor(overlayBackground) : undefined,
   } as CSSProperties
 
-  return <div className="storefront-banner">
-    <header ref={headerRef} className="storefront-hero" style={style} data-content-mode={contentMode}>
-      {contentMode !== 'media' && <div className="storefront-hero__copy">
-        {kicker && <span className="storefront-kicker">{kicker}</span>}
-        <h1><span className="storefront-hero__brand">{storeName}</span><span lang={title ? undefined : 'en'}> / {title || defaultBannerTitle}</span></h1>
-        {description && <p>{description}</p>}
-      </div>}
-      {children}
-    </header>
+  const copy = contentMode !== 'media' && <div className="storefront-hero__copy">
+    {kicker && <span className="storefront-kicker">{kicker}</span>}
+    <h1><span className="storefront-hero__brand">{storeName}</span><span lang={title ? undefined : 'en'}> / {title || defaultBannerTitle}</span></h1>
+    {description && <p>{description}</p>}
   </div>
+
+  return <header ref={headerRef} className="storefront-hero" style={style}
+    data-device={device} data-content-mode={contentMode} data-text-overlay={overlay || undefined}>
+    {overlay ? <div className="storefront-hero__overlay">{copy}</div> : copy}
+    {children}
+  </header>
 }

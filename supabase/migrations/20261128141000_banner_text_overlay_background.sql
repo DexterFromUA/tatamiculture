@@ -1,0 +1,19 @@
+alter table public.storefront_banners rename column media_background_enabled to text_overlay_background_enabled;
+alter table public.storefront_banners rename column media_background_color to text_overlay_background_color;
+alter table public.storefront_banners rename column media_background_transparency to text_overlay_background_transparency;
+
+alter table public.storefront_banners
+  rename constraint storefront_banners_media_background_color_check to storefront_banners_text_overlay_background_color_check;
+alter table public.storefront_banners
+  rename constraint storefront_banners_media_background_transparency_check to storefront_banners_text_overlay_background_transparency_check;
+
+alter table public.storefront_banners
+  alter column text_overlay_background_transparency set default 32;
+
+update public.storefront_banners
+set text_overlay_background_transparency = 32
+where text_overlay_background_enabled
+  and text_overlay_background_color is null
+  and text_overlay_background_transparency = 0;
+
+notify pgrst, 'reload schema';

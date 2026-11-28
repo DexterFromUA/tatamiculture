@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
-import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerSlideInterval, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
+import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerSlideInterval, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
 import { StorefrontBanner } from './StorefrontBanner'
 import { ToggleSwitch } from './ToggleSwitch'
 
@@ -15,6 +15,10 @@ const contentOptions = [
 const deviceOptions = [
   { mode: 'desktop', label: 'Desktop' },
   { mode: 'mobile', label: 'Mobile' },
+] as const
+const textPositionOptions = [
+  { axis: 'x', label: 'Horizontal text position' },
+  { axis: 'y', label: 'Vertical text position' },
 ] as const
 
 function readWindowSize() {
@@ -53,11 +57,16 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   const widthKey = `${device}_width_percent` as const
   const heightKey = `${device}_height_px` as const
   const ratioKey = `${device}_text_percent` as const
+  const overlayKey = `${device}_text_overlay` as const
   const width = banner[widthKey] ?? 100
   const height = banner[heightKey] ?? metrics.bannerHeight
   const textShare = banner[ratioKey] ?? bannerTextShare.default
   const contentMode = bannerContentMode(banner, device)
+  const textOverlay = contentMode === 'both' && banner[overlayKey] === true
   const showMedia = contentMode !== 'text'
+  const textBackgroundEnabled = banner.text_overlay_background_enabled !== false
+  const textBackgroundColor = banner.text_overlay_background_color ?? bannerTextOverlayBackground.color
+  const textBackgroundTransparency = banner.text_overlay_background_transparency ?? bannerTextOverlayBackground.transparency
   const autoplay = banner.autoplay_slides !== false
   const interval = banner.slide_interval_seconds ?? bannerSlideInterval.default
   const needsFallback = showMedia && images.length === 0 && files.length === 0
@@ -110,7 +119,7 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
     observer.observe(bannerElement)
     measure()
     return () => observer.disconnect()
-  }, [viewportWidth])
+  }, [viewportWidth, contentMode, textOverlay])
 
   const startResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const available = hero.current?.parentElement?.clientWidth
@@ -181,15 +190,49 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
         <span>{t('Banner height')} · {height} px</span>
         <input type="range" min={minHeight} max={maxHeight} value={bounded(height, minHeight, maxHeight)} onChange={event => onChange({ [heightKey]: event.target.valueAsNumber })} />
       </label>
-      {contentMode === 'both' && <label className="field">
+      {contentMode === 'both' && !textOverlay && <label className="field">
         <span>{t('Text {{text}}% · Media {{media}}%', { text: textShare, media: 100 - textShare })}</span>
         <input type="range" min={bannerTextShare.min} max={bannerTextShare.max} value={textShare}
           onChange={event => onChange({ [ratioKey]: event.target.valueAsNumber })} />
       </label>}
-      <button className="text-btn" type="button" disabled={banner[widthKey] == null && banner[heightKey] == null && banner[ratioKey] == null}
-        onClick={() => onChange({ [widthKey]: null, [heightKey]: null, [ratioKey]: null })}>{t('Reset size')}</button>
+      <button className="text-btn" type="button" disabled={banner[widthKey] == null && banner[heightKey] == null && (textOverlay || banner[ratioKey] == null)}
+        onClick={() => onChange({ [widthKey]: null, [heightKey]: null, ...(!textOverlay && { [ratioKey]: null }) })}>{t('Reset size')}</button>
     </div>
 
+    {contentMode === 'both' && <label className="switch-field banner-layout__text-overlay">
+      <ToggleSwitch checked={textOverlay} onChange={event => onChange({ [overlayKey]: event.target.checked })} />
+      {t('Text over media')}
+    </label>}
+    {textOverlay && <div className="banner-layout__sizes">
+      {textPositionOptions.map(({ axis, label }) => {
+        const key = `${device}_text_${axis}_percent` as const
+        const value = banner[key] ?? bannerTextPosition.default
+        return <label className="field" key={axis}>
+          <span>{t(label)} · {value}%</span>
+          <input type="range" min={bannerTextPosition.min} max={bannerTextPosition.max} value={value}
+            onChange={event => onChange({ [key]: event.target.valueAsNumber })} />
+        </label>
+      })}
+    </div>}
+    {textOverlay && <div className="banner-layout__text-background">
+      <label className="switch-field">
+        <ToggleSwitch checked={textBackgroundEnabled} onChange={event => onChange({ text_overlay_background_enabled: event.target.checked })} />
+        {t('Text background')}
+      </label>
+      {textBackgroundEnabled && <>
+        <div className="banner-layout__color">
+          <label>
+            {t('Text background color')}
+            <input type="color" value={textBackgroundColor} onChange={event => onChange({ text_overlay_background_color: event.target.value })} />
+          </label>
+        </div>
+        <label className="field">
+          <span>{t('Text background transparency')} · {textBackgroundTransparency}%</span>
+          <input type="range" min={0} max={100} value={textBackgroundTransparency}
+            onChange={event => onChange({ text_overlay_background_transparency: event.target.valueAsNumber })} />
+        </label>
+      </>}
+    </div>}
     {showMedia && <label className="switch-field banner-layout__media-fit">
       <ToggleSwitch checked={banner.show_full_media !== false} onChange={event => onChange({ show_full_media: event.target.checked })} />
       {t('Show images and videos in full')}
@@ -222,7 +265,7 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
       } as CSSProperties}>
         <div className="banner-layout__topbar">{storeName}</div>
         <div className="banner-layout__main">
-          <StorefrontBanner banner={banner} contentMode={contentMode} storeName={storeName} language={i18n.resolvedLanguage === 'en' ? 'en' : 'uk'} headerRef={hero}>
+          <StorefrontBanner banner={banner} contentMode={contentMode} device={device} storeName={storeName} language={i18n.resolvedLanguage === 'en' ? 'en' : 'uk'} headerRef={hero}>
             {showMedia && <div className={`storefront-hero__image${media ? '' : ' storefront-hero__image--site-icon'}`}>
               {media?.type === 'video'
                 ? <video src={media.url} muted playsInline preload="metadata" />

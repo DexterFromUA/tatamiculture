@@ -125,7 +125,7 @@ export function CatalogPage() {
     <>
       {loading && <LoadingIndicator label={t('Opening store…')} />}
       <section className="storefront" hidden={loading}>
-        {showBanner && <StorefrontBanner banner={banner} contentMode={contentMode} storeName={store.name} language={language}>
+        {showBanner && <StorefrontBanner banner={banner} contentMode={contentMode} device={bannerDevice} storeName={store.name} language={language}>
           {showMedia && (images.length > 1 || (images.length === 1 && !imageUnavailable)) && (
             <BannerCarousel key={JSON.stringify(images.map(image => image.url))} images={images} imageRef={heroImage} ready={!loading}
               hideFirstImage={imageUnavailable} autoplay={autoplay} intervalSeconds={intervalSeconds} />

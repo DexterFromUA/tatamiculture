@@ -1,9 +1,11 @@
 export type BannerImage = { url: string; path: string; type?: 'image' | 'video'; productId?: string; productName?: string }
 
 export const defaultBannerTitle = 'Defend yourself'
+export const bannerTextOverlayBackground = { color: '#000000', transparency: 32 }
 export const bannerIcon = '/tatami-mark-transparent.png'
 export const bannerSizeLimits = { minWidth: 50, maxWidth: 100, minHeight: 140, maxHeight: 1600 }
 export const bannerTextShare = { min: 20, max: 80, default: 50 }
+export const bannerTextPosition = { min: 0, max: 100, default: 50 }
 export const bannerSlideInterval = { min: 2, max: 60, default: 5 }
 export type BannerDevice = 'desktop' | 'mobile'
 export type BannerContentMode = 'text' | 'both' | 'media'
@@ -15,7 +17,16 @@ export type BannerLayout = {
   mobile_height_px: number | null
   desktop_text_percent: number | null
   mobile_text_percent: number | null
+  desktop_text_overlay: boolean
+  mobile_text_overlay: boolean
+  desktop_text_x_percent: number
+  desktop_text_y_percent: number
+  mobile_text_x_percent: number
+  mobile_text_y_percent: number
   background_color: string | null
+  text_overlay_background_enabled: boolean
+  text_overlay_background_color: string | null
+  text_overlay_background_transparency: number
   show_full_media: boolean
   desktop_content_mode: BannerContentMode | null
   mobile_content_mode: BannerContentMode | null
