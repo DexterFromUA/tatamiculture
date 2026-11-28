@@ -225,7 +225,12 @@ export function StoreLayout() {
       <main className="main">
         <Outlet context={{ filters, setFilters, rememberProduct, restoreScroll, catalog } satisfies CatalogNavigation} />
       </main>
-      {isHome && scrollState.showTopButton && <button type="button" className="back-to-top" aria-label={t('Back to top')} title={t('Back to top')} onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>↑</button>}
+      {isHome && scrollState.showTopButton && <button type="button" className="back-to-top" aria-label={t('Back to top')} title={t('Back to top')}
+        onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 19V5m-6 6 6-6 6 6" />
+        </svg>
+      </button>}
       <footer className="footer">
         <NavLink to={agreementPath} className="footer__agreement">{t('User agreement')}</NavLink>
         {!standalone && !/^\/admin(?:\/|$)/.test(pathname) && <PwaInstallOffer placement="footer" />}
