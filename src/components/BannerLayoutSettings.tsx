@@ -12,9 +12,9 @@ const contentOptions = [
   { mode: 'both', label: 'Text and media' },
   { mode: 'media', label: 'Media only' },
 ] as const
-const contentDevices = [
-  { device: 'desktop', label: 'Desktop banner content' },
-  { device: 'mobile', label: 'Mobile banner content' },
+const deviceOptions = [
+  { mode: 'desktop', label: 'Desktop' },
+  { mode: 'mobile', label: 'Mobile' },
 ] as const
 
 function readWindowSize() {
@@ -35,6 +35,7 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
 }) {
   const { t, i18n } = useTranslation()
   const contentSwitchId = useId()
+  const deviceSwitchId = useId()
   const [windowSize, setWindowSize] = useState(readWindowSize)
   const currentDevice = bannerDeviceForWidth(windowSize.width)
   const [device, setDevice] = useState<BannerDevice>(currentDevice)
@@ -139,27 +140,29 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   }
 
   return <fieldset className="banner-layout" disabled={busy}>
-    <div className="banner-layout__content-devices">
-      {contentDevices.map(({ device: contentDevice, label }) => {
-        const mode = bannerContentMode(banner, contentDevice)
-        return <fieldset key={contentDevice} className="banner-layout__content" data-device={contentDevice}>
-          <legend>{t(label)}</legend>
-          <div className="banner-layout__content-options" data-mode={mode}>
-            {contentOptions.map(option => <label key={option.mode}>
-              <input type="radio" className="sr-only" name={`${contentSwitchId}-${contentDevice}`} value={option.mode}
-                checked={mode === option.mode}
-                onChange={() => onChange({ [`${contentDevice}_content_mode`]: option.mode })} />
-              <span>{t(option.label)}</span>
-            </label>)}
-          </div>
-        </fieldset>
-      })}
-    </div>
-    <div className="banner-layout__toolbar">
-      <div className="banner-layout__devices" role="group" aria-label={t('Preview screen')}>
-        <button type="button" className="btn btn--ghost" aria-pressed={device === 'desktop'} onClick={() => setDevice('desktop')}>{t('Desktop')}</button>
-        <button type="button" className="btn btn--ghost" aria-pressed={device === 'mobile'} onClick={() => setDevice('mobile')}>{t('Mobile')}</button>
+    <fieldset className="banner-layout__devices">
+      <legend className="sr-only">{t('Preview screen')}</legend>
+      <div className="banner-layout__segments" data-mode={device}>
+        {deviceOptions.map(option => <label key={option.mode}>
+          <input type="radio" className="sr-only" name={deviceSwitchId} value={option.mode}
+            checked={device === option.mode} onChange={() => setDevice(option.mode)} />
+          <span>{t(option.label)}</span>
+        </label>)}
       </div>
+    </fieldset>
+
+    <div className="banner-layout__appearance">
+      <fieldset className="banner-layout__content" data-device={device}>
+        <legend>{t(device === 'desktop' ? 'Desktop banner content' : 'Mobile banner content')}</legend>
+        <div className="banner-layout__segments" data-mode={contentMode}>
+          {contentOptions.map(option => <label key={option.mode}>
+            <input type="radio" className="sr-only" name={contentSwitchId} value={option.mode}
+              checked={contentMode === option.mode}
+              onChange={() => onChange({ [`${device}_content_mode`]: option.mode })} />
+            <span>{t(option.label)}</span>
+          </label>)}
+        </div>
+      </fieldset>
       <div className="banner-layout__color">
         <label>
           {t('Banner background')}

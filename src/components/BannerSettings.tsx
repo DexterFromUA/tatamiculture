@@ -90,76 +90,78 @@ export function BannerSettings() {
         }} />
         {t('Show banner on homepage')}
       </label>
-      <div className="banner-settings__image">
-        <label className="product-photo-upload">
-          <input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" disabled={busy}
-            aria-describedby={imageHintId} onChange={event => {
-              const picked = Array.from(event.target.files ?? [])
-              if (picked.length) {
-                setFiles(current => [...current, ...picked])
-                setSaved(false)
-              }
-              event.target.value = ''
-            }} />
-          <span className="product-photo-upload__icon" aria-hidden="true">＋</span>
-          <span className="product-photo-upload__copy">
-            <strong>{t('Banner images and videos')}</strong>
-            <small>{t('Images up to 5 MB · MP4, WebM or MOV up to 50 MB')}</small>
-          </span>
-          <span className="product-photo-upload__action" aria-hidden="true">{t('Choose files')}</span>
-        </label>
-        <p id={imageHintId} className="banner-settings__image-hint muted">{t('Without banner images, the banner shows new arrivals and products on sale.')}</p>
-        {(keptImages.length > 0 || files.length > 0) && <ol className="banner-settings__slides">
-          {keptImages.map(image => <li key={image.url}>
-            {image.type === 'video' ? <video src={image.url} muted playsInline preload="metadata" /> : <img src={image.url} alt="" />}
-            <button type="button" className="text-btn" disabled={busy} onClick={() => {
-              setRemovedUrls(current => [...current, image.url])
-              setSaved(false)
-            }}>{t('Remove')}</button>
-          </li>)}
-          {files.map((file, index) => <li key={`${file.name}-${index}`}>
-            <LocalImagePreview file={file} />
-            <button type="button" className="text-btn" disabled={busy} onClick={() => {
-              setFiles(current => current.filter((_, i) => i !== index))
-              setSaved(false)
-            }}>{t('Remove')}</button>
-          </li>)}
-        </ol>}
-      </div>
-      {showText && <div className="banner-settings__languages">
-        {(['uk', 'en'] as const).map(language => <fieldset className="banner-settings__language" key={language} disabled={busy}>
-          <legend>{language === 'uk' ? t('Ukrainian') : t('English')}</legend>
-          {textFields.map(field => {
-            const key = `${field.key}_${language}` as const
-            return <label className="field" key={key}>
-              <span>{t(field.label)}</span>
-              <input
-                maxLength={field.maxLength}
-                placeholder={field.key === 'title' ? defaultBannerTitle : undefined}
-                value={banner[key]}
-                onChange={event => {
-                  setBanner({ ...banner, [key]: event.target.value })
+      {banner.enabled && <>
+        <div className="banner-settings__image">
+          <label className="product-photo-upload">
+            <input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" disabled={busy}
+              aria-describedby={imageHintId} onChange={event => {
+                const picked = Array.from(event.target.files ?? [])
+                if (picked.length) {
+                  setFiles(current => [...current, ...picked])
                   setSaved(false)
-                }}
-              />
-            </label>
-          })}
-        </fieldset>)}
-      </div>}
+                }
+                event.target.value = ''
+              }} />
+            <span className="product-photo-upload__icon" aria-hidden="true">＋</span>
+            <span className="product-photo-upload__copy">
+              <strong>{t('Banner images and videos')}</strong>
+              <small>{t('Images up to 5 MB · MP4, WebM or MOV up to 50 MB')}</small>
+            </span>
+            <span className="product-photo-upload__action" aria-hidden="true">{t('Choose files')}</span>
+          </label>
+          <p id={imageHintId} className="banner-settings__image-hint muted">{t('Without banner images, the banner shows new arrivals and products on sale.')}</p>
+          {(keptImages.length > 0 || files.length > 0) && <ol className="banner-settings__slides">
+            {keptImages.map(image => <li key={image.url}>
+              {image.type === 'video' ? <video src={image.url} muted playsInline preload="metadata" /> : <img src={image.url} alt="" />}
+              <button type="button" className="text-btn" disabled={busy} onClick={() => {
+                setRemovedUrls(current => [...current, image.url])
+                setSaved(false)
+              }}>{t('Remove')}</button>
+            </li>)}
+            {files.map((file, index) => <li key={`${file.name}-${index}`}>
+              <LocalImagePreview file={file} />
+              <button type="button" className="text-btn" disabled={busy} onClick={() => {
+                setFiles(current => current.filter((_, i) => i !== index))
+                setSaved(false)
+              }}>{t('Remove')}</button>
+            </li>)}
+          </ol>}
+        </div>
+        {showText && <div className="banner-settings__languages">
+          {(['uk', 'en'] as const).map(language => <fieldset className="banner-settings__language" key={language} disabled={busy}>
+            <legend>{language === 'uk' ? t('Ukrainian') : t('English')}</legend>
+            {textFields.map(field => {
+              const key = `${field.key}_${language}` as const
+              return <label className="field" key={key}>
+                <span>{t(field.label)}</span>
+                <input
+                  maxLength={field.maxLength}
+                  placeholder={field.key === 'title' ? defaultBannerTitle : undefined}
+                  value={banner[key]}
+                  onChange={event => {
+                    setBanner({ ...banner, [key]: event.target.value })
+                    setSaved(false)
+                  }}
+                />
+              </label>
+            })}
+          </fieldset>)}
+        </div>}
 
-      <label className="switch-field banner-settings__visibility">
-        <ToggleSwitch checked={banner.custom_size_enabled === true} disabled={busy} onChange={event => {
-          const enabled = event.target.checked
-          setBanner(current => current && { ...current, custom_size_enabled: enabled })
-          setSaved(false)
-        }} />
-        {t('Advanced banner settings')}
-      </label>
-      {banner.custom_size_enabled && <BannerLayoutSettings banner={banner} storeName={store.name} images={keptImages} files={files} busy={busy}
-        onChange={layout => {
-          setBanner(current => current && { ...current, ...layout })
-          setSaved(false)
-        }} />}
+        <label className="switch-field banner-settings__visibility">
+          <ToggleSwitch checked={banner.custom_size_enabled === true} disabled={busy} onChange={event => {
+            const enabled = event.target.checked
+            setBanner(current => current && { ...current, custom_size_enabled: enabled })
+            setSaved(false)
+          }} />
+          {t('Advanced banner settings')}
+        </label>
+        {banner.custom_size_enabled && <BannerLayoutSettings banner={banner} storeName={store.name} images={keptImages} files={files} busy={busy}
+          onChange={layout => {
+            setBanner(current => current && { ...current, ...layout })
+            setSaved(false)
+          }} />}
+      </>}
 
     </>}
   </section>
