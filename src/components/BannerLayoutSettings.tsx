@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
-import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerSlideInterval, bannerTextBackgroundTransparency, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShadow, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
+import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerOverlayTextColor, bannerSizeLimits, bannerSlideInterval, bannerTextBackgroundTransparency, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShadow, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
 import { StorefrontBanner } from './StorefrontBanner'
 import { ToggleSwitch } from './ToggleSwitch'
 
@@ -218,6 +218,13 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
     </div>}
     {textOverlay && <>
       <div className="banner-layout__text-appearance">
+        <div className="banner-layout__color">
+          <label>
+            {t('Text color')}
+            <input type="color" value={bannerOverlayTextColor(banner)} onChange={event => onChange({ text_overlay_color: event.target.value })} />
+          </label>
+          {banner.text_overlay_color && <button className="text-btn" type="button" onClick={() => onChange({ text_overlay_color: null })}>{t('Reset color')}</button>}
+        </div>
         <div className="banner-layout__color">
           <label>
             {t('Text background color')}

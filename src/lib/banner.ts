@@ -29,6 +29,7 @@ export type BannerLayout = {
   text_overlay_background_enabled: boolean
   text_overlay_background_color: string | null
   text_overlay_background_transparency: number
+  text_overlay_color: string | null
   text_overlay_outline_color: string | null
   text_overlay_outline_width: number
   text_overlay_shadow_blur: number
@@ -78,7 +79,13 @@ export function bannerTextColor(background: string) {
     return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4
   })
   const luminance = .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2]
-  return luminance > .179 ? '#000' : '#fff'
+  return luminance > .179 ? '#000000' : '#ffffff'
+}
+
+export function bannerOverlayTextColor(banner: Banner | null | undefined): string {
+  if (banner?.text_overlay_color) return banner.text_overlay_color
+  if (bannerTextBackgroundTransparency(banner) > 50) return '#ffffff'
+  return bannerTextColor(banner?.text_overlay_background_color ?? bannerTextOverlayBackground.color)
 }
 
 export function bannerImages(banner?: Banner | null): BannerImage[] {

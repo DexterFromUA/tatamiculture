@@ -30,6 +30,7 @@ const uk = {
   'Text and media': 'Текст і медіа',
   'Media only': 'Лише медіа',
   'Text over media': 'Текст поверх медіа',
+  'Text color': 'Колір тексту',
   'Text background color': 'Колір підкладки',
   'Text background transparency': 'Прозорість підкладки',
   'Text outline color': 'Колір обведення тексту',

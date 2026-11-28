@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import { bannerTextBackgroundTransparency, bannerTextColor, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, defaultBannerTitle, type Banner, type BannerContentMode, type BannerDevice } from '../lib/banner'
+import { bannerOverlayTextColor, bannerTextBackgroundTransparency, bannerTextColor, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, defaultBannerTitle, type Banner, type BannerContentMode, type BannerDevice } from '../lib/banner'
 
 export function StorefrontBanner({ banner, contentMode, device, storeName, language, children, headerRef }: {
   banner?: Banner | null
@@ -44,8 +44,10 @@ export function StorefrontBanner({ banner, contentMode, device, storeName, langu
     '--banner-text-right': overlay ? `${bannerTextPosition.max - textX}fr` : undefined,
     '--banner-text-top': overlay ? `${textY}fr` : undefined,
     '--banner-text-bottom': overlay ? `${bannerTextPosition.max - textY}fr` : undefined,
+    '--banner-text-x': overlay ? textX / bannerTextPosition.max : undefined,
+    '--banner-text-y': overlay ? textY / bannerTextPosition.max : undefined,
     '--banner-overlay-background': overlay ? `color-mix(in srgb, ${overlayBackground} ${overlayOpacity}%, transparent)` : undefined,
-    '--banner-overlay-ink': overlay && overlayOpacity >= 50 ? bannerTextColor(overlayBackground) : undefined,
+    '--banner-overlay-ink': overlay ? bannerOverlayTextColor(layout) : undefined,
     '--banner-overlay-stroke': overlay && outlineWidth > 0 ? `${outlineWidth}px ${outlineColor}` : undefined,
     '--banner-overlay-shadow': overlay && shadowBlur > 0 ? `0 0 ${shadowBlur}px #000` : undefined,
   } as CSSProperties
