@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
-import { bannerTextColor, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, defaultBannerTitle, type Banner, type BannerContentMode, type BannerDevice } from '../lib/banner'
+import { bannerTextBackgroundTransparency, bannerTextColor, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, defaultBannerTitle, type Banner, type BannerContentMode, type BannerDevice } from '../lib/banner'
 
 export function StorefrontBanner({ banner, contentMode, device, storeName, language, children, headerRef }: {
   banner?: Banner | null
@@ -21,9 +21,10 @@ export function StorefrontBanner({ banner, contentMode, device, storeName, langu
   const mobileMedia = 100 - mobileText
   const overlay = contentMode === 'both' && layout?.[`${device}_text_overlay`] === true
   const overlayBackground = layout?.text_overlay_background_color ?? bannerTextOverlayBackground.color
-  const overlayOpacity = layout?.text_overlay_background_enabled === false
-    ? 0
-    : 100 - (layout?.text_overlay_background_transparency ?? bannerTextOverlayBackground.transparency)
+  const overlayOpacity = 100 - bannerTextBackgroundTransparency(layout)
+  const outlineColor = layout?.text_overlay_outline_color ?? bannerTextOutline.color
+  const outlineWidth = layout?.text_overlay_outline_width ?? 0
+  const shadowBlur = layout?.text_overlay_shadow_blur ?? 0
   const textX = layout?.[`${device}_text_x_percent`] ?? bannerTextPosition.default
   const textY = layout?.[`${device}_text_y_percent`] ?? bannerTextPosition.default
   const style = {
@@ -45,6 +46,8 @@ export function StorefrontBanner({ banner, contentMode, device, storeName, langu
     '--banner-text-bottom': overlay ? `${bannerTextPosition.max - textY}fr` : undefined,
     '--banner-overlay-background': overlay ? `color-mix(in srgb, ${overlayBackground} ${overlayOpacity}%, transparent)` : undefined,
     '--banner-overlay-ink': overlay && overlayOpacity >= 50 ? bannerTextColor(overlayBackground) : undefined,
+    '--banner-overlay-stroke': overlay && outlineWidth > 0 ? `${outlineWidth}px ${outlineColor}` : undefined,
+    '--banner-overlay-shadow': overlay && shadowBlur > 0 ? `0 0 ${shadowBlur}px #000` : undefined,
   } as CSSProperties
 
   const copy = contentMode !== 'media' && <div className="storefront-hero__copy">

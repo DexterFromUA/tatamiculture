@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
-import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerSlideInterval, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
+import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerSizeLimits, bannerSlideInterval, bannerTextBackgroundTransparency, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShadow, bannerTextShare, type Banner, type BannerDevice, type BannerImage, type BannerLayout } from '../lib/banner'
 import { StorefrontBanner } from './StorefrontBanner'
 import { ToggleSwitch } from './ToggleSwitch'
 
@@ -64,9 +64,11 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
   const contentMode = bannerContentMode(banner, device)
   const textOverlay = contentMode === 'both' && banner[overlayKey] === true
   const showMedia = contentMode !== 'text'
-  const textBackgroundEnabled = banner.text_overlay_background_enabled !== false
   const textBackgroundColor = banner.text_overlay_background_color ?? bannerTextOverlayBackground.color
-  const textBackgroundTransparency = banner.text_overlay_background_transparency ?? bannerTextOverlayBackground.transparency
+  const textBackgroundTransparency = bannerTextBackgroundTransparency(banner)
+  const textOutlineColor = banner.text_overlay_outline_color ?? bannerTextOutline.color
+  const textOutlineWidth = banner.text_overlay_outline_width ?? 0
+  const textShadowBlur = banner.text_overlay_shadow_blur ?? 0
   const autoplay = banner.autoplay_slides !== false
   const interval = banner.slide_interval_seconds ?? bannerSlideInterval.default
   const needsFallback = showMedia && images.length === 0 && files.length === 0
@@ -214,12 +216,8 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
         </label>
       })}
     </div>}
-    {textOverlay && <div className="banner-layout__text-background">
-      <label className="switch-field">
-        <ToggleSwitch checked={textBackgroundEnabled} onChange={event => onChange({ text_overlay_background_enabled: event.target.checked })} />
-        {t('Text background')}
-      </label>
-      {textBackgroundEnabled && <>
+    {textOverlay && <>
+      <div className="banner-layout__text-appearance">
         <div className="banner-layout__color">
           <label>
             {t('Text background color')}
@@ -229,10 +227,31 @@ export function BannerLayoutSettings({ banner, storeName, images, files, busy, o
         <label className="field">
           <span>{t('Text background transparency')} · {textBackgroundTransparency}%</span>
           <input type="range" min={0} max={100} value={textBackgroundTransparency}
-            onChange={event => onChange({ text_overlay_background_transparency: event.target.valueAsNumber })} />
+            onChange={event => {
+              const transparency = event.target.valueAsNumber
+              onChange({ text_overlay_background_transparency: transparency, text_overlay_background_enabled: transparency < 100 })
+            }} />
         </label>
-      </>}
-    </div>}
+      </div>
+      <div className="banner-layout__text-appearance">
+        <div className="banner-layout__color">
+          <label>
+            {t('Text outline color')}
+            <input type="color" value={textOutlineColor} onChange={event => onChange({ text_overlay_outline_color: event.target.value })} />
+          </label>
+        </div>
+        <label className="field">
+          <span>{t('Text outline width')} · {textOutlineWidth} px</span>
+          <input type="range" min={0} max={bannerTextOutline.maxWidth} step={0.5} value={textOutlineWidth}
+            onChange={event => onChange({ text_overlay_outline_width: event.target.valueAsNumber })} />
+        </label>
+        <label className="field">
+          <span>{t('Text shadow blur')} · {textShadowBlur} px</span>
+          <input type="range" min={0} max={bannerTextShadow.maxBlur} value={textShadowBlur}
+            onChange={event => onChange({ text_overlay_shadow_blur: event.target.valueAsNumber })} />
+        </label>
+      </div>
+    </>}
     {showMedia && <label className="switch-field banner-layout__media-fit">
       <ToggleSwitch checked={banner.show_full_media !== false} onChange={event => onChange({ show_full_media: event.target.checked })} />
       {t('Show images and videos in full')}

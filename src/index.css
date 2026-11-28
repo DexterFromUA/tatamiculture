@@ -299,6 +299,9 @@ textarea {
   color: var(--banner-ink);
   padding: clamp(12px, calc(var(--banner-viewport, 100vw) * .02), 24px);
   background: var(--banner-overlay-background);
+  -webkit-text-stroke: var(--banner-overlay-stroke, 0);
+  paint-order: stroke fill;
+  text-shadow: var(--banner-overlay-shadow, none);
 }
 .storefront-hero[data-text-overlay] .banner-carousel__controls { z-index: 2; }
 .banner-carousel__slide { position: absolute; inset: 0; animation: banner-slide-appear .6s cubic-bezier(.22, 1, .36, 1) both; }
@@ -1688,8 +1691,8 @@ textarea {
 .banner-layout__color input { flex: 0 0 auto; width: 44px; height: 40px; padding: 3px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
 @media (max-width: 600px) { .banner-layout__color { flex-direction: column; align-items: start; } }
 .banner-layout__text-overlay, .banner-layout__media-fit { margin-bottom: 8px; }
-.banner-layout__text-background { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
-.banner-layout__text-background .field { flex: 1 1 180px; margin: 0; }
+.banner-layout__text-appearance { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
+.banner-layout__text-appearance .field { flex: 1 1 180px; margin: 0; }
 .banner-layout__slideshow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
 .banner-layout__slideshow .field { display: flex; align-items: center; gap: 8px; margin: 0; }
 .banner-layout__slideshow input[type="number"] { flex: 0 0 auto; width: 80px; min-height: 44px; }
@@ -1714,7 +1717,7 @@ textarea {
 .banner-layout__slides button { min-width: 40px; min-height: 40px; }
 .banner-layout__sizes { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; margin-bottom: 12px; }
 .banner-layout__sizes .field { flex: 1 1 140px; margin: 0; }
-:is(.banner-layout__sizes, .banner-layout__text-background) input[type="range"] { min-width: 0; padding: 0; border: 0; accent-color: var(--accent); }
+:is(.banner-layout__sizes, .banner-layout__text-appearance) input[type="range"] { min-width: 0; padding: 0; border: 0; accent-color: var(--accent); }
 .banner-layout__sizes .text-btn { min-height: 44px; }
 @media (max-width: 600px) { .banner-settings__languages { grid-template-columns: 1fr; } }
 .banner-settings__actions { display: flex; align-items: center; gap: 14px; padding-top: 20px; border-top: 1px solid var(--crm-border); }

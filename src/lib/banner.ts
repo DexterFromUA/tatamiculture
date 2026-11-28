@@ -2,6 +2,8 @@ export type BannerImage = { url: string; path: string; type?: 'image' | 'video';
 
 export const defaultBannerTitle = 'Defend yourself'
 export const bannerTextOverlayBackground = { color: '#000000', transparency: 32 }
+export const bannerTextOutline = { color: '#000000', maxWidth: 6 }
+export const bannerTextShadow = { maxBlur: 24 }
 export const bannerIcon = '/tatami-mark-transparent.png'
 export const bannerSizeLimits = { minWidth: 50, maxWidth: 100, minHeight: 140, maxHeight: 1600 }
 export const bannerTextShare = { min: 20, max: 80, default: 50 }
@@ -27,6 +29,9 @@ export type BannerLayout = {
   text_overlay_background_enabled: boolean
   text_overlay_background_color: string | null
   text_overlay_background_transparency: number
+  text_overlay_outline_color: string | null
+  text_overlay_outline_width: number
+  text_overlay_shadow_blur: number
   show_full_media: boolean
   desktop_content_mode: BannerContentMode | null
   mobile_content_mode: BannerContentMode | null
@@ -60,6 +65,11 @@ export function bannerContentMode(banner: Banner | null | undefined, device: Ban
   if (!banner?.custom_size_enabled) return 'both'
   const showText = banner?.[`show_${device}_text`] ?? banner?.show_text ?? true
   return banner?.[`${device}_content_mode`] ?? banner?.content_mode ?? (showText ? 'both' : 'media')
+}
+
+export function bannerTextBackgroundTransparency(banner: Banner | null | undefined): number {
+  if (banner?.text_overlay_background_enabled === false) return 100
+  return banner?.text_overlay_background_transparency ?? bannerTextOverlayBackground.transparency
 }
 
 export function bannerTextColor(background: string) {
