@@ -1,3 +1,5 @@
+import type { ContentTranslations } from './contentTranslations'
+
 export type BannerImage = { url: string; path: string; type?: 'image' | 'video'; productId?: string; productName?: string }
 
 export const defaultBannerTitle = 'Defend yourself'
@@ -41,9 +43,11 @@ type LegacyBannerLayout = {
   slide_interval_seconds: number
 }
 
-type BannerCopy = Record<`${'kicker' | 'title' | 'description'}_${'uk' | 'en'}`, string>
+export type BannerCopy = { kicker: string; title: string; description: string }
+type LegacyBannerCopy = Partial<Record<`${keyof BannerCopy}_${'uk' | 'en'}`, string>>
 
-export type BannerDeviceSettings = BannerCopy & {
+export type BannerDeviceSettings = {
+  translations: ContentTranslations<BannerCopy>
   enabled: boolean
   images: BannerImage[]
   content_mode: BannerContentMode
@@ -67,7 +71,7 @@ export type BannerDeviceSettings = BannerCopy & {
   slide_interval_seconds: number
 }
 
-export const defaultBannerAdvancedSettings: Omit<BannerDeviceSettings, keyof BannerCopy | 'enabled' | 'images'> = {
+export const defaultBannerAdvancedSettings: Omit<BannerDeviceSettings, 'translations' | 'enabled' | 'images'> = {
   content_mode: 'both',
   width_percent: null,
   height_px: null,
@@ -90,9 +94,10 @@ export const defaultBannerAdvancedSettings: Omit<BannerDeviceSettings, keyof Ban
 }
 
 type MediaPositionKey = 'media_x_percent' | 'media_y_percent'
-type StoredBannerDeviceSettings = Omit<BannerDeviceSettings, MediaPositionKey> & Partial<Pick<BannerDeviceSettings, MediaPositionKey>>
+type StoredBannerDeviceSettings = Omit<BannerDeviceSettings, MediaPositionKey | 'translations'>
+  & Partial<Pick<BannerDeviceSettings, MediaPositionKey | 'translations'>> & LegacyBannerCopy
 
-export type Banner = Partial<LegacyBannerLayout> & Partial<BannerCopy> & {
+export type Banner = Partial<LegacyBannerLayout> & LegacyBannerCopy & {
   store_id: string
   enabled: boolean
   content_mode?: BannerContentMode | null
@@ -111,11 +116,28 @@ export function bannerDeviceForWidth(width: number): BannerDevice {
   return width <= 700 ? 'mobile' : 'desktop'
 }
 
+function legacyBannerTranslations(copy?: LegacyBannerCopy | null): ContentTranslations<BannerCopy> {
+  return {
+    en: { kicker: copy?.kicker_en ?? '', title: copy?.title_en ?? '', description: copy?.description_en ?? '' },
+    uk: { kicker: copy?.kicker_uk ?? '', title: copy?.title_uk ?? '', description: copy?.description_uk ?? '' },
+  }
+}
+
+export function withLegacyBannerCopy(settings: BannerDeviceSettings): StoredBannerDeviceSettings {
+  const { en, uk } = settings.translations
+  return {
+    ...settings,
+    kicker_en: en?.kicker ?? '', title_en: en?.title ?? '', description_en: en?.description ?? '',
+    kicker_uk: uk?.kicker ?? '', title_uk: uk?.title ?? '', description_uk: uk?.description ?? '',
+  }
+}
+
 export function bannerSettingsForDevice(banner: Banner | null | undefined, device: BannerDevice): BannerDeviceSettings {
   const defaults = defaultBannerAdvancedSettings
   const settings = banner?.[`${device}_settings`]
   if (settings) return {
     ...settings,
+    translations: settings.translations ?? legacyBannerTranslations(settings),
     media_x_percent: settings.media_x_percent ?? defaults.media_x_percent,
     media_y_percent: settings.media_y_percent ?? defaults.media_y_percent,
   }
@@ -124,12 +146,7 @@ export function bannerSettingsForDevice(banner: Banner | null | undefined, devic
   return {
     enabled: banner?.enabled !== false,
     images: images.length ? images : banner?.image_url ? [{ url: banner.image_url, path: banner.image_path }] : [],
-    kicker_uk: banner?.kicker_uk ?? '',
-    kicker_en: banner?.kicker_en ?? '',
-    title_uk: banner?.title_uk ?? '',
-    title_en: banner?.title_en ?? '',
-    description_uk: banner?.description_uk ?? '',
-    description_en: banner?.description_en ?? '',
+    translations: legacyBannerTranslations(banner),
     ...defaults,
     ...(banner?.custom_size_enabled && {
       content_mode: banner[`${device}_content_mode`] ?? banner.content_mode

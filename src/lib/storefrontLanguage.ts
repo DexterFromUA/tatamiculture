@@ -6,6 +6,10 @@ export type LanguagePack = LanguageChoice & { version: 1; translations: Record<s
 export const languagePreferenceKey = 'tatami-language'
 export const languagePacksChanged = 'tatami:languages-changed'
 export const englishLanguage = { locale: 'en', name: 'English', icon: '🇬🇧' }
+
+export function contentEditorLanguage(choices: readonly LanguageChoice[], preferred?: string) {
+  return choices.find(choice => choice.locale === preferred)?.locale ?? englishLanguage.locale
+}
 const maxPackBytes = 256 * 1024
 const maxIconBytes = 16 * 1024
 const imageTypes = ['image/png', 'image/webp', 'image/jpeg']

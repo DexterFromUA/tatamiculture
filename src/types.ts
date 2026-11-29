@@ -1,3 +1,5 @@
+import type { ContentTranslations } from './lib/contentTranslations'
+
 export type OrderStatus =
   | 'PENDING'
   | 'PAID'
@@ -46,8 +48,17 @@ export type CatalogCategory = {
   name: string
   name_uk?: string | null
   name_en?: string | null
+  translations?: ContentTranslations<{ name: string }>
   parent_id: string | null
   position: number
+}
+
+export type ProductCopy = {
+  name: string
+  description: string
+  sizeGuide: string
+  composition: string
+  careInstructions: string
 }
 
 export type ProductText = {
@@ -57,6 +68,7 @@ export type ProductText = {
   name_en?: string | null
   description_uk?: string | null
   description_en?: string | null
+  translations?: ContentTranslations<ProductCopy>
 }
 
 export type Product = ProductText & {

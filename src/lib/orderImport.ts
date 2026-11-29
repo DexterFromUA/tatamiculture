@@ -3,7 +3,7 @@ import { maxOrderVariantQuantity } from './catalogAvailability'
 import type { CrmOrderInput } from './crmOrder'
 import { optionPrice } from './format'
 import { normalizePhone } from './phone'
-import { productName } from './productText'
+import { productName, productNames } from './productText'
 import type { Product } from '../types'
 
 const maxOrderImportBytes = 5 * 1024 * 1024
@@ -105,7 +105,7 @@ export async function prepareOrderImport(sheet: unknown[][], catalog: Product[],
     product.productOptions.map(option => ({
       option,
       name: productName(product, language),
-      names: [product.name, product.name_uk ?? '', product.name_en ?? ''].map(normalize).filter(Boolean),
+      names: productNames(product).map(normalize).filter(Boolean),
     })),
   )
   const keyedGroups = await Promise.all([...groups].map(async ([key, group]) => {

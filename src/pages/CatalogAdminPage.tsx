@@ -1,4 +1,8 @@
-import { contentLanguage } from '../lib/storefrontLanguage'
+import { contentEditorLanguage, contentLanguage } from '../lib/storefrontLanguage'
+import { useOutletContext } from 'react-router-dom'
+import { ContentLanguageSelect } from '../components/ContentLanguageSelect'
+import type { CatalogNavigation } from '../components/StoreLayout'
+import type { ContentTranslations } from '../lib/contentTranslations'
 import { LocalImagePreview } from '../components/LocalImagePreview'
 import { CatalogCostInput } from '../components/CatalogCostInput'
 import { VariantCostEditor } from '../components/VariantCostEditor'
@@ -17,14 +21,14 @@ import { SupabaseError, supabaseConfigured, supabaseRequest, uploadProductImage 
 import { crmPageSize, fetchAll, hasStoreMembership } from '../lib/crm'
 import { useCrmPage } from '../hooks/useCrmPage'
 import { CrmPagination } from '../components/CrmPagination'
-import { categoryGroups, categoryLabel, categoryPaths } from '../lib/categories'
+import { categoryGroups, categoryLabel, categoryPaths, categoryTranslations } from '../lib/categories'
 import { costInputAmount, parseUnitCost, saveCatalogCosts, type CatalogCost, type CatalogExchangeRate, type CostCurrency } from '../lib/catalogCosts'
 import { formatPrice } from '../lib/format'
 import { defaultCatalogImportSettings, getCatalogImportSettings, type CatalogImportSettings } from '../lib/catalogImportSettings'
 import { downloadMantoPhotos, getMantoDraftPricing, getMantoSourceLinks, readMantoProduct, refreshCatalogueMantoStock, refreshMantoStock, saveMantoSnapshot, type MantoSource, type MantoSourceLink } from '../lib/mantoImport'
 import { mantoProductLink } from '../../supabase/functions/crm-import-manto/product'
-import { getSizeGuideImageUrls, maxSizeGuideImages, productName } from '../lib/productText'
-import type { CatalogCategory, ProductText } from '../types'
+import { getSizeGuideImageUrls, maxSizeGuideImages, productCopyFields, productName } from '../lib/productText'
+import type { CatalogCategory, ProductCopy, ProductText } from '../types'
 
 type Variant = {
   id?: string
@@ -87,13 +91,9 @@ type SizeGuideDraftImage = { key: string } & ({ file: File } | { url: string })
 type Draft = {
   key: string
   imageOrder: string[]
-  sizeGuide: Record<'uk' | 'en', string>
+  translations: ContentTranslations<ProductCopy>
   sizeGuideImages: SizeGuideDraftImage[]
-  composition: Record<'uk' | 'en', string>
-  careInstructions: Record<'uk' | 'en', string>
   id?: string
-  names: Record<'uk' | 'en', string>
-  descriptions: Record<'uk' | 'en', string>
   price: string
   discountPercent: string
   stackCustomerDiscount: boolean
@@ -120,7 +120,7 @@ const blankVariant = (defaults: VariantDefaults): DraftVariant => ({
   allow_out_of_stock: defaults.default_allow_out_of_stock, unitCost: '', currency: 'UAH', unitCostEdited: false,
   discountPercent: '', stackCustomerDiscount: false,
 })
-const blankDraft = (defaults: VariantDefaults): Draft => ({ key: crypto.randomUUID(), imageOrder: [], sizeGuide: { uk: '', en: '' }, sizeGuideImages: [], composition: { uk: '', en: '' }, careInstructions: { uk: '', en: '' }, names: { uk: '', en: '' }, descriptions: { uk: '', en: '' }, price: '0', discountPercent: '', stackCustomerDiscount: false, defaultCost: '', defaultCostCurrency: 'UAH', defaultCostEdited: false, weightGrams: '', categoryIds: [], isActive: true, isNew: false, images: [], newImageFiles: [], removedImageIds: [], variants: [blankVariant(defaults)] })
+const blankDraft = (defaults: VariantDefaults): Draft => ({ key: crypto.randomUUID(), imageOrder: [], translations: {}, sizeGuideImages: [], price: '0', discountPercent: '', stackCustomerDiscount: false, defaultCost: '', defaultCostCurrency: 'UAH', defaultCostEdited: false, weightGrams: '', categoryIds: [], isActive: true, isNew: false, images: [], newImageFiles: [], removedImageIds: [], variants: [blankVariant(defaults)] })
 
 function validDiscountPercent(value: string) {
   if (!value.trim()) return true
@@ -169,14 +169,19 @@ function toDraft(product: CatalogProduct, language?: string): Draft {
   return {
     key: product.id,
     imageOrder: [...product.product_images].sort((a, b) => a.position - b.position).map(image => `saved:${image.id}`),
-    sizeGuide: { uk: product.size_guide ?? '', en: product.size_guide_en ?? '' },
-    composition: { uk: product.composition ?? '', en: product.composition_en ?? '' },
-    careInstructions: { uk: product.care_instructions ?? '', en: product.care_instructions_en ?? '' },
+    translations: product.translations ?? {
+      uk: {
+        name: names.uk, description: descriptions.uk, sizeGuide: product.size_guide ?? '',
+        composition: product.composition ?? '', careInstructions: product.care_instructions ?? '',
+      },
+      en: {
+        name: names.en, description: descriptions.en, sizeGuide: product.size_guide_en ?? '',
+        composition: product.composition_en ?? '', careInstructions: product.care_instructions_en ?? '',
+      },
+    },
     sizeGuideImages: getSizeGuideImageUrls(product.size_guide_image_url, product.size_guide_extra_image_urls)
       .map((url, index) => ({ key: `saved-${index}`, url })),
     id: product.id,
-    names,
-    descriptions,
     price: String(Number(product.product_variants[0]?.price ?? 0) / 100),
     discountPercent: product.discount_percent == null ? '' : String(product.discount_percent),
     stackCustomerDiscount: product.stack_customer_discount === true,
@@ -210,6 +215,11 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
 }) {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage
+  const { languages } = useOutletContext<CatalogNavigation>()
+  const [productLanguage, setProductLanguage] = useState<string>()
+  const [categoryLanguage, setCategoryLanguage] = useState<string>()
+  const productLocale = contentEditorLanguage(languages, productLanguage ?? language)
+  const categoryLocale = contentEditorLanguage(languages, categoryLanguage ?? language)
   const { store, refreshProducts } = useStore()
   const { token, user } = useAuth()
   const { addToast } = useToast()
@@ -237,7 +247,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
   const [stockEditor, setStockEditor] = useState<string | null>(null)
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [showCategories, setShowCategories] = useState(false)
-  const [categoryNames, setCategoryNames] = useState({ uk: '', en: '' })
+  const [categoryNames, setCategoryNames] = useState<NonNullable<CatalogCategory['translations']>>({})
   const [categoryParent, setCategoryParent] = useState('')
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
   const [categoryBusy, setCategoryBusy] = useState(false)
@@ -259,7 +269,8 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     ...children.map(category => ({ category, label: `${categoryLabel(parent, language)} / ${categoryLabel(category, language)}` })),
   ])
   const editingCategory = categories.find(category => category.id === editingCategoryId)
-  const categoryDirty = !!editingCategory && (categoryNames.uk !== (editingCategory.name_uk ?? '') || categoryNames.en !== (editingCategory.name_en ?? ''))
+  const categoryDirty = !!editingCategory && Object.keys(categoryNames).some(locale =>
+    (categoryNames[locale]?.name ?? '') !== (categoryTranslations(editingCategory)[locale]?.name ?? ''))
   const editingProduct = products.find(product => product.id === draft?.id) ?? (openedProduct?.id === draft?.id ? openedProduct : null)
   const mantoSource = (savedMantoSource?.product_id === draft?.id ? savedMantoSource : null) ?? draft?.mantoSource
   const mantoLink = mantoProductLink(mantoSource?.snapshot.url)?.url
@@ -357,7 +368,18 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     }
   }, [dirty, t])
 
+  const updateProductCopy = (field: keyof ProductCopy, value: string) => {
+    setDraft(current => current && {
+      ...current,
+      translations: {
+        ...current.translations,
+        [productLocale]: { ...current.translations[productLocale], [field]: value },
+      },
+    })
+  }
+
   const loadDraft = (next: Draft, existingProduct: CatalogProduct | null = null) => {
+    setProductLanguage(next.mantoSource && !next.id ? 'en' : undefined)
     savedStock.current = new Map(next.variants.filter(variant => variant.id)
       .map(variant => [variant.key, Number(variant.stock_quantity)]))
     savedSupplierStock.current = new Map(next.variants.filter(variant => variant.id)
@@ -387,7 +409,8 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     setSavedMantoSource(null)
     setShowCategories(false)
     setEditingCategoryId(null)
-    setCategoryNames({ uk: '', en: '' })
+    setCategoryNames({})
+    setCategoryLanguage(undefined)
     setCategoryParent('')
     setError(null)
   }
@@ -438,9 +461,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     const category = matching.length === 1 ? matching[0] : undefined
     loadDraft({
       ...blankDraft(settings),
-      names: { uk: '', en: product.name },
-      descriptions: { uk: '', en: product.description },
-      composition: { uk: '', en: product.composition },
+      translations: { en: { name: product.name, description: product.description, composition: product.composition } },
       weightGrams: product.weightGrams ? String(product.weightGrams) : '',
       price: pricing.price,
       defaultCost: pricing.defaultCost,
@@ -594,14 +615,16 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
 
   const saveCategory = async () => {
     if (!store || !token || categoryBusy || (editingCategoryId && !categoryDirty)) return
-    const name_uk = categoryNames.uk.trim() || null
-    const name_en = categoryNames.en.trim() || null
-    const name = name_uk ?? name_en
+    const name_uk = categoryNames.uk?.name?.trim() || null
+    const name_en = categoryNames.en?.name?.trim() || null
+    const name = name_uk ?? name_en ?? Object.values(categoryNames).map(copy => copy.name?.trim()).find(Boolean)
     if (!name) { setError(t('Enter a category name.')); return }
-    const names = { name, name_uk, name_en }
+    const names = { name, name_uk, name_en, translations: categoryNames }
     const parentId = categoryParent || null
     if (categories.some(category => category.id !== editingCategoryId && category.parent_id === parentId
-      && ['uk', 'en'].some(lang => categoryLabel(category, lang).trim().toLowerCase() === categoryLabel(names, lang).toLowerCase()))) {
+      && (category.name.trim().toLowerCase() === name.toLowerCase()
+        || Object.entries(categoryNames).some(([locale, copy]) => copy.name?.trim()
+          && categoryTranslations(category)[locale]?.name?.trim().toLowerCase() === copy.name.trim().toLowerCase())))) {
       setError(t('This category already exists.'))
       return
     }
@@ -668,7 +691,8 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
 
   const resetCategoryForm = () => {
     setEditingCategoryId(null)
-    setCategoryNames({ uk: '', en: '' })
+    setCategoryNames({})
+    setCategoryLanguage(undefined)
     setCategoryParent('')
     setError(null)
   }
@@ -683,9 +707,12 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
 
   const save = async () => {
     if (!store || !token || !draft || saving || mantoRefresh.current) return
-    const name_uk = draft.names.uk.trim() || null
-    const name_en = draft.names.en.trim() || null
-    const name = name_uk ?? name_en
+    const { translations } = draft
+    const uk = translations.uk
+    const en = translations.en
+    const name_uk = uk?.name?.trim() || null
+    const name_en = en?.name?.trim() || null
+    const name = name_uk ?? name_en ?? Object.values(translations).map(copy => copy.name?.trim()).find(Boolean)
     if (!name) {
       setError(t('Enter a product name in at least one language.'))
       return
@@ -728,15 +755,17 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     setSaving(true)
     setError(null)
     try {
-      const description_uk = draft.descriptions.uk.trim() ? draft.descriptions.uk : null
-      const description_en = draft.descriptions.en.trim() ? draft.descriptions.en : null
+      const description_uk = uk?.description?.trim() ? uk.description : null
+      const description_en = en?.description?.trim() ? en.description : null
+      const description = description_uk ?? description_en
+        ?? Object.values(translations).find(copy => copy.description?.trim())?.description ?? ''
       const payload = {
         store_id: store.id,
-        name, name_uk, name_en,
-        description: description_uk ?? description_en ?? '', description_uk, description_en,
-        size_guide: draft.sizeGuide.uk, size_guide_en: draft.sizeGuide.en,
-        composition: draft.composition.uk, composition_en: draft.composition.en,
-        care_instructions: draft.careInstructions.uk, care_instructions_en: draft.careInstructions.en,
+        name, name_uk, name_en, translations,
+        description, description_uk, description_en,
+        size_guide: uk?.sizeGuide ?? '', size_guide_en: en?.sizeGuide ?? '',
+        composition: uk?.composition ?? '', composition_en: en?.composition ?? '',
+        care_instructions: uk?.careInstructions ?? '', care_instructions_en: en?.careInstructions ?? '',
         is_active: draft.isActive,
         is_new: draft.isNew,
         weight_grams: weightGrams,
@@ -1021,18 +1050,13 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
       }}>{t('Cancel')}</button>}
     </div>
     <form id={categoryFormId} className="category-manager__form" onSubmit={event => { event.preventDefault(); void saveCategory() }}>
-      <div className="category-manager__names">
-        <label className="field">
-          <span>{t('Name in Ukrainian')}</span>
-          <input lang="uk" value={categoryNames.uk} maxLength={100} disabled={categoryBusy} onChange={event => setCategoryNames({ ...categoryNames, uk: event.target.value })} />
-        </label>
-        <label className="field">
-          <span>{t('Name in English')}</span>
-          <input lang="en" value={categoryNames.en} maxLength={100} disabled={categoryBusy} onChange={event => setCategoryNames({ ...categoryNames, en: event.target.value })} />
-        </label>
-      </div>
-      <p className="muted category-manager__hint">{t('If one name is blank, the other is used for both languages.')}</p>
-      {editingCategory && !editingCategory.name_uk && !editingCategory.name_en && <p className="muted category-manager__hint">{t('Current name: {{name}}', { name: editingCategory.name })}</p>}
+      <ContentLanguageSelect choices={languages} value={categoryLocale} onChange={setCategoryLanguage}
+        translations={categoryNames} fields={['name']} disabled={categoryBusy} />
+      <label className="field">
+        <span>{t('Name')}</span>
+        <input lang={categoryLocale} value={categoryNames[categoryLocale]?.name ?? ''} maxLength={100} disabled={categoryBusy}
+          onChange={event => setCategoryNames({ ...categoryNames, [categoryLocale]: { name: event.target.value } })} />
+      </label>
       <div className="category-manager__actions">
         <label className="field">
           <span>{t('Parent category')}</span>
@@ -1052,15 +1076,18 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
       return <li key={category.id} className={category.parent_id ? 'category-manager__subcategory' : undefined}>
         <div>
           <strong>{categoryLabel(category, language)}</strong>
-          {(category.name_uk || category.name_en) && <span className="category-manager__translations">
-            <span>UK: {category.name_uk || '—'}</span>
-            <span>EN: {category.name_en || '—'}</span>
-          </span>}
+          <span className="category-manager__translations">
+            {languages.flatMap(choice => {
+              const name = categoryTranslations(category)[choice.locale]?.name?.trim()
+              return name ? [<span key={choice.locale} lang={choice.locale}>{choice.locale.toUpperCase()} · {name}</span>] : []
+            })}
+          </span>
           <span>{t('Products')}: {used ?? '—'}</span>
         </div>
         <button type="button" className="text-btn" disabled={categoryBusy} onClick={() => {
           setEditingCategoryId(category.id)
-          setCategoryNames({ uk: category.name_uk ?? '', en: category.name_en ?? '' })
+          setCategoryNames(categoryTranslations(category))
+          setCategoryLanguage(undefined)
           setCategoryParent(category.parent_id ?? '')
           setError(null)
         }}>{t('Edit')}</button>
@@ -1221,51 +1248,32 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
           </section>}
           <section className="product-workspace__section">
             <div className="product-workspace__section-heading"><span>01</span><h3>{t('Basic information')}</h3></div>
-          <div className="product-editor__translations product-workspace__languages">
-            {(['uk', 'en'] as const).map(locale => <div key={locale}>
-              <strong className="product-workspace__language">{t(locale === 'uk' ? 'Ukrainian' : 'English')}</strong>
-              <label className="field">
-                <span>{t(locale === 'uk' ? 'Name in Ukrainian' : 'Name in English')}</span>
-                <input value={draft.names[locale]} onChange={event => setDraft({ ...draft, names: { ...draft.names, [locale]: event.target.value } })} />
-              </label>
-              <label className="field">
-                <span>{t(locale === 'uk' ? 'Description in Ukrainian' : 'Description in English')}</span>
-                <textarea rows={3} value={draft.descriptions[locale]} onChange={event => setDraft({ ...draft, descriptions: { ...draft.descriptions, [locale]: event.target.value } })} />
-              </label>
-            </div>)}
-          </div>
-          <p className="muted product-workspace__translation-hint">{t('When a translation is blank, the store shows the text from the other language.')}</p>
-          </section>
-          <section className="product-workspace__section">
-            <div className="product-workspace__section-heading"><span>02</span><h3>{t('Pricing and weight')}</h3></div>
-          <div className="product-workspace__pricing">
-          <label className="field">
-            <span>{t('Price, UAH')}</span>
-            <input type="number" min="0" step="0.01" value={draft.price} disabled={saving} onChange={event => setDraft({ ...draft, price: event.target.value })} />
-            {hasDifferentPrices && <small>{t('Sizes currently have different prices. Saving applies this price to all sizes.')}</small>}
-          </label>
-          <CatalogCostInput label={t('Default unit cost')} amount={draft.defaultCost} currency={draft.defaultCostCurrency}
-            rates={rates} disabled={saving} hint={t('Used for variants with an empty cost field.')}
-            onChange={(amount, currency) => setDraft({ ...draft, defaultCost: amount, defaultCostCurrency: currency, defaultCostEdited: true })} />
-          <label className="field">
-            <span>{t('Item weight, g')}</span>
-            <input type="number" min="1" max="2147483647" step="1" value={draft.weightGrams} disabled={saving}
-              onChange={event => setDraft({ ...draft, weightGrams: event.target.value })} />
-          </label>
-          </div>
-          <CatalogDiscountFields percent={draft.discountPercent} stacking={draft.stackCustomerDiscount} disabled={saving}
-            onPercentChange={discountPercent => setDraft({ ...draft, discountPercent })}
-            onStackingChange={stackCustomerDiscount => setDraft({ ...draft, stackCustomerDiscount })} />
+            <ContentLanguageSelect choices={languages} value={productLocale} onChange={setProductLanguage}
+              translations={draft.translations} fields={productCopyFields} disabled={saving} />
+            <label className="field">
+              <span>{t('Name')}</span>
+              <input lang={productLocale} value={draft.translations[productLocale]?.name ?? ''} disabled={saving}
+                onChange={event => updateProductCopy('name', event.target.value)} />
+            </label>
+            <label className="field">
+              <span>{t('Description')}</span>
+              <textarea lang={productLocale} rows={3} value={draft.translations[productLocale]?.description ?? ''} disabled={saving}
+                onChange={event => updateProductCopy('description', event.target.value)} />
+            </label>
           </section>
           <details className="customer-section product-workspace__section product-workspace__details"><summary>{t('Product information')}</summary>
-            <div className="product-editor__translations">
-              {(['uk', 'en'] as const).map(locale => <div key={locale}>
-                <h3>{t(locale === 'uk' ? 'Ukrainian' : 'English')}</h3>
-                <label className="field">{t('Size guide and measurements')}<textarea rows={5} maxLength={10000} value={draft.sizeGuide[locale]} onChange={event => setDraft({ ...draft, sizeGuide: { ...draft.sizeGuide, [locale]: event.target.value } })} /></label>
-                <label className="field">{t('Composition')}<textarea rows={3} maxLength={10000} value={draft.composition[locale]} onChange={event => setDraft({ ...draft, composition: { ...draft.composition, [locale]: event.target.value } })} /></label>
-                <label className="field">{t('Care instructions')}<textarea rows={3} maxLength={10000} value={draft.careInstructions[locale]} onChange={event => setDraft({ ...draft, careInstructions: { ...draft.careInstructions, [locale]: event.target.value } })} /></label>
-              </div>)}
-            </div>
+            <label className="field">{t('Size guide and measurements')}
+              <textarea lang={productLocale} rows={5} maxLength={10000} value={draft.translations[productLocale]?.sizeGuide ?? ''} disabled={saving}
+                onChange={event => updateProductCopy('sizeGuide', event.target.value)} />
+            </label>
+            <label className="field">{t('Composition')}
+              <textarea lang={productLocale} rows={3} maxLength={10000} value={draft.translations[productLocale]?.composition ?? ''} disabled={saving}
+                onChange={event => updateProductCopy('composition', event.target.value)} />
+            </label>
+            <label className="field">{t('Care instructions')}
+              <textarea lang={productLocale} rows={3} maxLength={10000} value={draft.translations[productLocale]?.careInstructions ?? ''} disabled={saving}
+                onChange={event => updateProductCopy('careInstructions', event.target.value)} />
+            </label>
             <label className="product-photo-upload size-guide-upload">
               <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" multiple
                 disabled={saving || draft.sizeGuideImages.length >= maxSizeGuideImages} onChange={event => {
@@ -1299,6 +1307,27 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
               </div>)}
             </div>}
           </details>
+          <section className="product-workspace__section">
+            <div className="product-workspace__section-heading"><span>02</span><h3>{t('Pricing and weight')}</h3></div>
+          <div className="product-workspace__pricing">
+          <label className="field">
+            <span>{t('Price, UAH')}</span>
+            <input type="number" min="0" step="0.01" value={draft.price} disabled={saving} onChange={event => setDraft({ ...draft, price: event.target.value })} />
+            {hasDifferentPrices && <small>{t('Sizes currently have different prices. Saving applies this price to all sizes.')}</small>}
+          </label>
+          <CatalogCostInput label={t('Default unit cost')} amount={draft.defaultCost} currency={draft.defaultCostCurrency}
+            rates={rates} disabled={saving} hint={t('Used for variants with an empty cost field.')}
+            onChange={(amount, currency) => setDraft({ ...draft, defaultCost: amount, defaultCostCurrency: currency, defaultCostEdited: true })} />
+          <label className="field">
+            <span>{t('Item weight, g')}</span>
+            <input type="number" min="1" max="2147483647" step="1" value={draft.weightGrams} disabled={saving}
+              onChange={event => setDraft({ ...draft, weightGrams: event.target.value })} />
+          </label>
+          </div>
+          <CatalogDiscountFields percent={draft.discountPercent} stacking={draft.stackCustomerDiscount} disabled={saving}
+            onPercentChange={discountPercent => setDraft({ ...draft, discountPercent })}
+            onStackingChange={stackCustomerDiscount => setDraft({ ...draft, stackCustomerDiscount })} />
+          </section>
           <section className="product-workspace__section">
           <div className="product-workspace__section-heading"><span>03</span><h3>{t('Categories')}</h3></div>
           <fieldset className="catalog-category-picker" disabled={saving || categoryBusy}>

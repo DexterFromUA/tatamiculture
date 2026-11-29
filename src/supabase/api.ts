@@ -35,6 +35,7 @@ function mapProduct(row: Row): Product {
     createdAt: text(row.created_at), updatedAt: text(row.updated_at),
     name_uk: text(row.name_uk), name_en: text(row.name_en),
     description_uk: text(row.description_uk), description_en: text(row.description_en),
+    translations: row.translations as Product['translations'],
     sizeGuide: text(row.size_guide), composition: text(row.composition), careInstructions: text(row.care_instructions),
     sizeGuideImageUrls: getSizeGuideImageUrls(row.size_guide_image_url, row.size_guide_extra_image_urls),
     sizeGuideEn: text(row.size_guide_en),

@@ -1256,6 +1256,12 @@
     "Remove language {{name}}": "Видалити мову {{name}}",
     "Upload language": "Додати мову",
     "Use a PNG, WebP or JPEG icon up to 16 KB.": "Виберіть іконку PNG, WebP або JPEG до 16 КБ.",
-    "Use an emoji or a PNG, WebP or JPEG icon up to 16 KB.": "Використайте емодзі або іконку PNG, WebP чи JPEG до 16 КБ."
+    "Use an emoji or a PNG, WebP or JPEG icon up to 16 KB.": "Використайте емодзі або іконку PNG, WebP чи JPEG до 16 КБ.",
+    "Translations": "Переклади",
+    "Translation language": "Мова перекладу",
+    "Translation missing": "Немає перекладу",
+    "Partially translated": "Частково перекладено",
+    "Translated": "Перекладено",
+    "Missing text uses the English translation if available.": "Якщо перекладу немає, вітрина показує англійський текст за його наявності."
   }
 }

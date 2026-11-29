@@ -1,10 +1,15 @@
 import type { CatalogCategory, Product } from '../types'
-import { contentLanguage } from './storefrontLanguage'
+import { localizedText } from './contentTranslations'
 
-export function categoryLabel(category: Pick<CatalogCategory, 'name' | 'name_uk' | 'name_en'>, language?: string) {
-  const uk = category.name_uk?.trim()
-  const en = category.name_en?.trim()
-  return (contentLanguage(language) === 'en' ? en || uk : uk || en) || category.name
+export function categoryTranslations(category: Pick<CatalogCategory, 'name' | 'name_uk' | 'name_en' | 'translations'>) {
+  return category.translations ?? {
+    en: { name: category.name_en ?? (!category.name_uk ? category.name : '') },
+    uk: { name: category.name_uk ?? '' },
+  }
+}
+
+export function categoryLabel(category: Parameters<typeof categoryTranslations>[0], language?: string) {
+  return localizedText(categoryTranslations(category), 'name', language, category.name).trim()
 }
 
 export function categoryGroups(categories: CatalogCategory[], language?: string) {

@@ -19,5 +19,5 @@ export type CatalogMetadata = {
   sizes: string[]
   hasNewArrivals: boolean
   hasDiscountedProducts: boolean
-  bannerProducts: (Pick<ProductText, 'name' | 'name_uk' | 'name_en'> & { id: string; url: string })[]
+  bannerProducts: (Pick<ProductText, 'name' | 'name_uk' | 'name_en' | 'translations'> & { id: string; url: string })[]
 }

@@ -1,18 +1,19 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
+import { localizedText } from '../lib/contentTranslations'
 import { bannerOverlayTextColor, bannerTextColor, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, defaultBannerTitle, type BannerDevice, type BannerDeviceSettings } from '../lib/banner'
 
 export function StorefrontBanner({ banner, device, storeName, language, children, headerRef, overlayControl }: {
   banner: BannerDeviceSettings
   device: BannerDevice
   storeName: string
-  language: 'uk' | 'en'
+  language: string
   children: ReactNode
   headerRef?: Ref<HTMLElement>
   overlayControl?: ReactNode
 }) {
-  const kicker = banner[`kicker_${language}`].trim()
-  const title = banner[`title_${language}`].trim()
-  const description = banner[`description_${language}`].trim()
+  const kicker = localizedText(banner.translations, 'kicker', language).trim()
+  const title = localizedText(banner.translations, 'title', language).trim()
+  const description = localizedText(banner.translations, 'description', language).trim()
   const background = banner.background_color
   const contentMode = banner.content_mode
   const textShare = banner.text_percent ?? bannerTextShare.default

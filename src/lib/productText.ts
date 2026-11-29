@@ -1,5 +1,14 @@
 import type { Product, ProductText } from '../types'
-import { contentLanguage } from './storefrontLanguage'
+import { localizedText } from './contentTranslations'
+
+export const productCopyFields = ['name', 'description', 'sizeGuide', 'composition', 'careInstructions'] as const
+
+type ProductNames = Pick<ProductText, 'name' | 'name_uk' | 'name_en' | 'translations'>
+
+export function productNames(product: ProductNames) {
+  return [...Object.values(product.translations ?? {}).map(copy => copy.name ?? ''),
+    product.name, product.name_en ?? '', product.name_uk ?? ''].filter(name => name.trim())
+}
 
 export const maxSizeGuideImages = 3
 
@@ -10,31 +19,29 @@ export function getSizeGuideImageUrls(primary: unknown, additional: unknown): st
 }
 
 export function productInformation(product: Product, language?: string) {
-  const useEnglish = contentLanguage(language) === 'en'
-  const localized = (uk?: string, en?: string) => {
-    const preferred = useEnglish ? en : uk
-    const alternate = useEnglish ? uk : en
-    return preferred?.trim() ? preferred : alternate ?? ''
+  const translations = product.translations ?? {
+    en: { sizeGuide: product.sizeGuideEn, composition: product.compositionEn, careInstructions: product.careInstructionsEn },
+    uk: { sizeGuide: product.sizeGuide, composition: product.composition, careInstructions: product.careInstructions },
   }
   return {
-    sizeGuide: localized(product.sizeGuide, product.sizeGuideEn),
-    composition: localized(product.composition, product.compositionEn),
-    careInstructions: localized(product.careInstructions, product.careInstructionsEn),
+    sizeGuide: localizedText(translations, 'sizeGuide', language),
+    composition: localizedText(translations, 'composition', language),
+    careInstructions: localizedText(translations, 'careInstructions', language),
   }
 }
 
-export function productName(product: Pick<ProductText, 'name' | 'name_uk' | 'name_en'>, language?: string) {
-  const uk = product.name_uk?.trim()
-  const en = product.name_en?.trim()
-  return (contentLanguage(language) === 'en' ? en || uk : uk || en) || product.name
+export function productName(product: ProductNames, language?: string) {
+  const translations = product.translations ?? {
+    en: { name: product.name_en ?? '' },
+    uk: { name: product.name_uk ?? '' },
+  }
+  return localizedText(translations, 'name', language, product.name).trim()
 }
 
 export function productDescription(product: ProductText, language?: string) {
-  const useEnglish = contentLanguage(language) === 'en'
-  const preferred = useEnglish ? product.description_en : product.description_uk
-  const alternate = useEnglish ? product.description_uk : product.description_en
-  // Keep Markdown whitespace in the selected description.
-  if (preferred?.trim()) return preferred
-  if (alternate?.trim()) return alternate
-  return product.description
+  const translations = product.translations ?? {
+    en: { description: product.description_en ?? '' },
+    uk: { description: product.description_uk ?? '' },
+  }
+  return localizedText(translations, 'description', language, product.description)
 }

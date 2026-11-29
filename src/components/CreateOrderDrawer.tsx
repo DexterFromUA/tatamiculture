@@ -7,7 +7,7 @@ import { purchaseQuantityLimit } from '../lib/catalogAvailability'
 import { formatPrice, optionPrice } from '../lib/format'
 import { novaPoshtaEnabled } from '../lib/payments'
 import { normalizePhone } from '../lib/phone'
-import { productName } from '../lib/productText'
+import { productName, productNames } from '../lib/productText'
 import { SupabaseError } from '../lib/supabase'
 import type { DispatchLocation } from '../lib/ttn'
 import { useDrawer } from '../lib/useDrawer'
@@ -53,7 +53,7 @@ export function CreateOrderDrawer({ store, token, onClose, onCreated }: {
   const language = i18n.resolvedLanguage
   const search = query.trim().toLocaleLowerCase(language)
   const matchingProducts = publishedProducts.filter(product =>
-    product.id === productId || [product.name, product.name_uk, product.name_en].some(name => name?.toLocaleLowerCase(language).includes(search)))
+    product.id === productId || productNames(product).some(name => name.toLocaleLowerCase(language).includes(search)))
   const selectedProduct = publishedProducts.find(product => product.id === productId)
   const options = selectedProduct?.productOptions.filter(option => !items.some(item => item.variantId === option.id)) ?? []
   const selectedVariant = options.find(option => option.id === variantId && purchaseQuantityLimit(option) > 0)

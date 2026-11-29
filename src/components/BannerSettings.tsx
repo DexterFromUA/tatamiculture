@@ -1,14 +1,18 @@
 import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useOutletContext } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useStore } from '../context/StoreContext'
-import { bannerDeviceForWidth, bannerSettingsForDevice, bannerSlideInterval, defaultBannerAdvancedSettings, defaultBannerTitle, type Banner, type BannerDevice, type BannerDeviceSettings, type BannerImage } from '../lib/banner'
+import { bannerDeviceForWidth, bannerSettingsForDevice, bannerSlideInterval, defaultBannerAdvancedSettings, defaultBannerTitle, withLegacyBannerCopy, type Banner, type BannerDevice, type BannerDeviceSettings, type BannerImage } from '../lib/banner'
+import { contentEditorLanguage } from '../lib/storefrontLanguage'
 import { removeBannerImage, SupabaseError, supabaseRequest, uploadBannerImage } from '../lib/supabase'
 import { BannerLayoutSettings } from './BannerLayoutSettings'
 import { BannerPreview } from './BannerPreview'
+import { ContentLanguageSelect } from './ContentLanguageSelect'
 import { LocalImagePreview } from './LocalImagePreview'
 import { useStorefrontSettingsSave } from './StorefrontSettingsSave'
 import { ToggleSwitch } from './ToggleSwitch'
+import type { CatalogNavigation } from './StoreLayout'
 
 const contentOptions = [
   { mode: 'text', label: 'Text only' },
@@ -52,7 +56,10 @@ export function BannerSettings() {
   const { store } = useStore()
   const storeId = store?.id
   const { token } = useAuth()
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const { languages } = useOutletContext<CatalogNavigation>()
+  const [selectedLocale, setSelectedLocale] = useState<string>()
+  const locale = contentEditorLanguage(languages, selectedLocale ?? i18n.resolvedLanguage)
   const headingId = useId()
   const imageHintId = useId()
   const deviceSwitchId = useId()
@@ -126,7 +133,7 @@ export function BannerSettings() {
           uploaded.push(stored)
           images.push(stored)
         }
-        changes[`${item}_settings`] = { ...settings, images }
+        changes[`${item}_settings`] = withLegacyBannerCopy({ ...settings, images })
       }
 
       savingRecord = true
@@ -195,7 +202,7 @@ export function BannerSettings() {
         {t('Show banner on homepage')}
       </label>
       {banner.enabled && <>
-        <BannerPreview key={device} banner={banner} device={device} storeId={store.id} storeName={store.name}
+        <BannerPreview key={device} banner={banner} device={device} storeId={store.id} storeName={store.name} language={locale}
           files={draft.files} busy={busy} onChange={updateSettings} />
         <fieldset className="banner-layout__content banner-settings__content" data-device={device} disabled={busy}>
           <legend className="sr-only">{t(device === 'desktop' ? 'Desktop banner content' : 'Mobile banner content')}</legend>
@@ -239,19 +246,18 @@ export function BannerSettings() {
             </li>)}
           </ol>}
         </div>}
-        {banner.content_mode !== 'media' && <div className="banner-settings__languages">
-          {(['uk', 'en'] as const).map(language => <fieldset className="banner-settings__language" key={language} disabled={busy}>
-            <legend>{language === 'uk' ? t('Ukrainian') : t('English')}</legend>
-            {textFields.map(field => {
-              const key = `${field.key}_${language}` as const
-              return <label className="field" key={key}>
-                <span>{t(field.label)}</span>
-                <input maxLength={field.maxLength} placeholder={field.key === 'title' ? defaultBannerTitle : undefined}
-                  value={banner[key]} onChange={event => updateSettings({ [key]: event.target.value })} />
-              </label>
-            })}
-          </fieldset>)}
-        </div>}
+        {banner.content_mode !== 'media' && <fieldset className="banner-settings__language" disabled={busy}>
+          <legend>{t('Translations')}</legend>
+          <ContentLanguageSelect choices={languages} value={locale} onChange={setSelectedLocale}
+            translations={banner.translations} fields={textFields.map(field => field.key)} />
+          {textFields.map(field => <label className="field" key={field.key}>
+            <span>{t(field.label)}</span>
+            <input lang={locale} maxLength={field.maxLength} placeholder={field.key === 'title' ? defaultBannerTitle : undefined}
+              value={banner.translations[locale]?.[field.key] ?? ''} onChange={event => updateSettings({
+                translations: { ...banner.translations, [locale]: { ...banner.translations[locale], [field.key]: event.target.value } },
+              })} />
+          </label>)}
+        </fieldset>}
 
         <button type="button" className="banner-settings__advanced" aria-expanded={advancedOpen} aria-controls={advancedId}
           disabled={busy} onClick={() => setAdvancedOpen(open => !open)}>

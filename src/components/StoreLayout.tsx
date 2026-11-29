@@ -12,6 +12,7 @@ import { ThemeSwitch } from './ThemeSwitch'
 import { LanguageSwitch } from './LanguageSwitch'
 import { useStorefrontTheme } from '../hooks/useStorefrontTheme'
 import { useStorefrontLanguage } from '../hooks/useStorefrontLanguage'
+import type { LanguageChoice } from '../lib/storefrontLanguage'
 import { LoadingIndicator } from './LoadingIndicator'
 import { useStorefrontCatalog } from '../hooks/useStorefrontCatalog'
 import type { CatalogFilters } from '../lib/storefrontCatalog'
@@ -28,6 +29,7 @@ const tabIcons = {
 }
 
 export type CatalogNavigation = {
+  languages: LanguageChoice[]
   filters: CatalogFilters
   setFilters: Dispatch<SetStateAction<CatalogFilters>>
   rememberProduct: (card: HTMLAnchorElement) => void
@@ -221,7 +223,7 @@ export function StoreLayout() {
         </nav>
       </header>
       <main className="main">
-        <Outlet context={{ filters, setFilters, rememberProduct, restoreScroll, catalog } satisfies CatalogNavigation} />
+        <Outlet context={{ languages: choices, filters, setFilters, rememberProduct, restoreScroll, catalog } satisfies CatalogNavigation} />
       </main>
       {isHome && scrollState.showTopButton && <button type="button" className="back-to-top" aria-label={t('Back to top')} title={t('Back to top')}
         onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
