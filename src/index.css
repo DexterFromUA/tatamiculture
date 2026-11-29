@@ -425,10 +425,10 @@ textarea {
 @media (max-width: 700px) {
   .collection-filters { margin-inline: -16px; padding-inline: 16px; }
   .collection-head { align-items: stretch; flex-direction: column; }
-  .collection-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .collection-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
   .collection-tools label:last-child { grid-column: 1 / -1; }
   .collection-tools :is(input, select) { width: 100%; }
-  .collection-tools input[type="search"] { width: 100%; }
+  .collection-tools input[type="search"] { display: block; width: 100%; }
   .storefront-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 12px; }
   .storefront-grid--feed { --feed-gap: 32px; grid-template-columns: minmax(0, 1fr); gap: var(--feed-gap); margin-inline: -16px; }
   .product-feed-card + .product-feed-card::before {
