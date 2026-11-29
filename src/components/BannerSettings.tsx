@@ -191,7 +191,7 @@ export function BannerSettings() {
         <BannerPreview key={device} banner={banner} device={device} storeId={store.id} storeName={store.name}
           files={draft.files} busy={busy} onHeightChange={setPreviewHeight} onChange={updateSettings} />
         <fieldset className="banner-layout__content banner-settings__content" data-device={device} disabled={busy}>
-          <legend>{t(device === 'desktop' ? 'Desktop banner content' : 'Mobile banner content')}</legend>
+          <legend className="sr-only">{t(device === 'desktop' ? 'Desktop banner content' : 'Mobile banner content')}</legend>
           <div className="banner-layout__segments" data-mode={banner.content_mode}>
             {contentOptions.map(option => <label key={option.mode}>
               <input type="radio" className="sr-only" name={contentSwitchId} value={option.mode}
@@ -201,7 +201,7 @@ export function BannerSettings() {
             </label>)}
           </div>
         </fieldset>
-        <div className="banner-settings__image">
+        {banner.content_mode !== 'text' && <div className="banner-settings__image">
           <label className="product-photo-upload">
             <input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" disabled={busy}
               aria-describedby={imageHintId} onChange={event => {
@@ -231,7 +231,7 @@ export function BannerSettings() {
                 onClick={() => updateDraft(current => ({ ...current, files: current.files.filter((_, i) => i !== index) }))}>{t('Remove')}</button>
             </li>)}
           </ol>}
-        </div>
+        </div>}
         {banner.content_mode !== 'media' && <div className="banner-settings__languages">
           {(['uk', 'en'] as const).map(language => <fieldset className="banner-settings__language" key={language} disabled={busy}>
             <legend>{language === 'uk' ? t('Ukrainian') : t('English')}</legend>
