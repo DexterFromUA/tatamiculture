@@ -412,6 +412,11 @@ textarea {
   grid-template-rows: minmax(min-content, var(--banner-mobile-text-track, 1fr)) minmax(min-content, var(--banner-mobile-media-track, 1fr));
 }
 .storefront-hero[data-device="mobile"] .storefront-hero__image { min-height: var(--banner-mobile-media-min); }
+/* Clip a small overlap so video rounding cannot reveal the banner background. */
+.storefront-hero[data-device="mobile"][data-fill-media] .storefront-hero__image video {
+  inset-inline: -2px;
+  width: calc(100% + 4px);
+}
 .storefront-hero[data-device="mobile"]:not([data-text-overlay]) .storefront-hero__copy { padding: 18px 20px; }
 .storefront-hero[data-device="mobile"] .storefront-hero__copy h1 { margin: 12px 0; font-size: clamp(1.8rem, calc(var(--banner-viewport, 100vw) * .065), 2.5rem); }
 .storefront-hero[data-device="mobile"] .storefront-hero__copy p { font-size: .875rem; }

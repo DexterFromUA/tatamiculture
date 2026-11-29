@@ -54,7 +54,8 @@ export function StorefrontBanner({ banner, device, storeName, language, children
   </div>
 
   return <header ref={headerRef} className="storefront-hero" style={style}
-    data-device={device} data-content-mode={contentMode} data-text-overlay={overlay || undefined}>
+    data-device={device} data-content-mode={contentMode} data-text-overlay={overlay || undefined}
+    data-fill-media={!banner.show_full_media || undefined}>
     {overlay ? <div className="storefront-hero__overlay">{copy}</div> : copy}
     {children}
   </header>
