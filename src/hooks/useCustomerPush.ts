@@ -1,3 +1,4 @@
+import { contentLanguage } from '../lib/storefrontLanguage'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { disableCustomerPush, rememberPushEndpoint, updatePushSubscription } from '../lib/customerPush'
@@ -25,7 +26,7 @@ export function useCustomerPush(token: string | null, active: boolean) {
   const [enabled, setEnabled] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const language = i18n.resolvedLanguage === 'en' ? 'en' : 'uk'
+  const language = contentLanguage(i18n.resolvedLanguage)
 
   useEffect(() => {
     if (!active || !token) return

@@ -900,6 +900,28 @@ textarea {
 .toggle-switch__input:checked + .toggle-switch__track { border-color: var(--accent); background: var(--accent); }
 .toggle-switch__input:checked + .toggle-switch__track::before { inset-inline-start: 22px; background: var(--card); }
 .toggle-switch__input:focus-visible + .toggle-switch__track { outline: 2px solid var(--ink); outline-offset: 3px; }
+.language-icon { flex: 0 0 auto; width: 1.25rem; height: 1.25rem; line-height: 1.25rem; object-fit: contain; text-align: center; }
+.language-picker { position: relative; }
+.language-picker > summary {
+  display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 6px; list-style: none; cursor: pointer;
+}
+.language-picker > summary::-webkit-details-marker { display: none; }
+.language-picker > summary span:last-child { max-width: 7ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.language-picker > ul {
+  position: absolute; z-index: 3; top: 100%; inset-inline-end: 0; min-width: 148px; width: max-content;
+  max-width: min(240px, calc(100vw - 32px)); max-height: 50dvh; overflow: auto;
+  margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); background: var(--card); box-shadow: var(--shadow);
+}
+.language-picker button {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 6px 10px;
+  border: 0; background: transparent; color: var(--ink); text-align: start; cursor: pointer; overflow-wrap: anywhere;
+}
+.language-picker button:hover, .language-picker button[aria-pressed="true"] { background: var(--paper); color: var(--accent); }
+.language-settings ul { list-style: none; margin: 0 0 16px; padding: 0; }
+.language-settings li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 44px; border-bottom: 1px solid var(--line); }
+.language-settings li > span { min-width: 0; overflow-wrap: anywhere; }
+.language-settings__action { margin-inline-start: auto; }
+.language-settings :is(form, input[type="file"]) { min-width: 0; max-width: 100%; }
 .toggle-switch__input:disabled { cursor: default; }
 .toggle-switch__input:disabled + .toggle-switch__track { opacity: .55; }
 @media (prefers-reduced-motion: reduce) { .toggle-switch__track, .toggle-switch__track::before { transition: none; } }

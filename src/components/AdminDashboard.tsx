@@ -63,7 +63,7 @@ export function AdminDashboard({ active, storeId, currency: storeCurrency, token
   const metrics = dashboardMetrics(current, costs, refunds, rootById)
   const previousMetrics = dashboardMetrics(previous, costs, refunds, rootById)
   const money = (minor: number) => formatPrice(minor / 100, currency)
-  const date = (day: string) => new Intl.DateTimeFormat(i18n.resolvedLanguage === 'en' ? 'en-GB' : 'uk-UA', {
+  const date = (day: string) => new Intl.DateTimeFormat(i18n.resolvedLanguage === 'uk' ? 'uk-UA' : 'en-GB', {
     day: 'numeric', month: 'short', timeZone: 'UTC',
   }).format(new Date(day + 'T12:00:00Z'))
 

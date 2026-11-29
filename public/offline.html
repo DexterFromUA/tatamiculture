@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="uk">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -50,21 +50,21 @@
   <body>
     <main>
       <div class="brand"><img src="/apple-touch-icon.png" width="48" height="48" alt="" /> tatami.culture</div>
-      <h1 id="offline-title">Немає інтернет-з’єднання</h1>
-      <p id="offline-description">Підключіться до Wi-Fi або мобільної мережі, щоб відкрити магазин.</p>
-      <button id="retry" type="button">Спробувати ще раз</button>
+      <h1 id="offline-title">No internet connection</h1>
+      <p id="offline-description">Connect to Wi-Fi or mobile data to open the store.</p>
+      <button id="retry" type="button">Try again</button>
     </main>
     <script>
       const retry = document.getElementById('retry')
       try {
-        if (localStorage.getItem('tatami-language') === 'en') {
-          document.documentElement.lang = 'en'
-          document.getElementById('offline-title').textContent = 'No internet connection'
-          document.getElementById('offline-description').textContent = 'Connect to Wi-Fi or mobile data to open the store.'
-          retry.textContent = 'Try again'
+        if (localStorage.getItem('tatami-language')?.split('-')[0] === 'uk') {
+          document.documentElement.lang = 'uk'
+          document.getElementById('offline-title').textContent = 'Немає інтернет-з’єднання'
+          document.getElementById('offline-description').textContent = 'Підключіться до Wi-Fi або мобільної мережі, щоб відкрити магазин.'
+          retry.textContent = 'Спробувати ще раз'
         }
       } catch {
-        // The Ukrainian text is already present when storage is unavailable.
+        // The English text works without browser storage.
       }
       const reload = () => location.reload()
       retry.addEventListener('click', reload)

@@ -38,7 +38,7 @@ const entities: Record<string, string> = {
   storefront_theme_settings: 'Theme', storefront_banners: 'Homepage banner', storefront_contacts: 'Contacts',
   crm_staff_push_preferences: 'Staff push notifications', crm_staff_sms_preferences: 'Staff SMS notifications',
   customer_push_broadcasts: 'Notification broadcast', crm_sms_requests: 'SMS notifications',
-  sms_provider: 'SMS provider',
+  sms_provider: 'SMS provider', storefront_language_packs: 'Language pack',
 }
 
 const fieldLabels: Record<string, string> = {

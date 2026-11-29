@@ -1,4 +1,5 @@
 import type { Product, ProductText } from '../types'
+import { contentLanguage } from './storefrontLanguage'
 
 export const maxSizeGuideImages = 3
 
@@ -9,9 +10,10 @@ export function getSizeGuideImageUrls(primary: unknown, additional: unknown): st
 }
 
 export function productInformation(product: Product, language?: string) {
+  const useEnglish = contentLanguage(language) === 'en'
   const localized = (uk?: string, en?: string) => {
-    const preferred = language === 'en' ? en : uk
-    const alternate = language === 'en' ? uk : en
+    const preferred = useEnglish ? en : uk
+    const alternate = useEnglish ? uk : en
     return preferred?.trim() ? preferred : alternate ?? ''
   }
   return {
@@ -24,12 +26,13 @@ export function productInformation(product: Product, language?: string) {
 export function productName(product: Pick<ProductText, 'name' | 'name_uk' | 'name_en'>, language?: string) {
   const uk = product.name_uk?.trim()
   const en = product.name_en?.trim()
-  return (language === 'en' ? en || uk : uk || en) || product.name
+  return (contentLanguage(language) === 'en' ? en || uk : uk || en) || product.name
 }
 
 export function productDescription(product: ProductText, language?: string) {
-  const preferred = language === 'en' ? product.description_en : product.description_uk
-  const alternate = language === 'en' ? product.description_uk : product.description_en
+  const useEnglish = contentLanguage(language) === 'en'
+  const preferred = useEnglish ? product.description_en : product.description_uk
+  const alternate = useEnglish ? product.description_uk : product.description_en
   // Keep Markdown whitespace in the selected description.
   if (preferred?.trim()) return preferred
   if (alternate?.trim()) return alternate

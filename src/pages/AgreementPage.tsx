@@ -1,3 +1,4 @@
+import { contentLanguage } from '../lib/storefrontLanguage'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../context/StoreContext'
@@ -8,7 +9,7 @@ import { contactsChanged, getStorefrontContacts } from '../lib/storefrontContact
 export function AgreementPage() {
   const { i18n, t } = useTranslation()
   const { store } = useStore()
-  const language = i18n.resolvedLanguage === 'en' ? 'en' : 'uk'
+  const language = contentLanguage(i18n.resolvedLanguage)
   const content = agreement[language]
   const [instagram, setInstagram] = useState('')
   const storeId = store?.id

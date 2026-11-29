@@ -1,3 +1,4 @@
+import { contentLanguage } from '../lib/storefrontLanguage'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
@@ -25,7 +26,7 @@ function positionTravel(target: PositionTarget, control: HTMLButtonElement) {
     return overlay && text ? { x: Math.max(0, overlay.width - text.width), y: Math.max(0, overlay.height - text.height) } : null
   }
 
-  const media = container?.querySelector('img, video')
+  const media = container?.querySelector<HTMLImageElement | HTMLVideoElement>('img, video')
   if (!media) return null
   const naturalWidth = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth
   const naturalHeight = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight
@@ -215,7 +216,7 @@ export function BannerPreview({ banner, device, storeId, storeName, files, busy,
       } as CSSProperties}>
         <div className="banner-layout__topbar">{storeName}</div>
         <div className="banner-layout__main">
-          <StorefrontBanner banner={banner} device={device} storeName={storeName} language={i18n.resolvedLanguage === 'en' ? 'en' : 'uk'}
+          <StorefrontBanner banner={banner} device={device} storeName={storeName} language={contentLanguage(i18n.resolvedLanguage)}
             headerRef={hero} overlayControl={canMoveText ? positionControl('text') : undefined}>
             {showMedia && <div className={`storefront-hero__image${media ? '' : ' storefront-hero__image--site-icon'}`}>
               {media?.type === 'video'

@@ -1,3 +1,4 @@
+import { contentLanguage } from '../lib/storefrontLanguage'
 import { ProductCard } from '../components/ProductCard'
 import { LoadingIndicator } from '../components/LoadingIndicator'
 import { useStore } from '../context/StoreContext'
@@ -26,7 +27,7 @@ export function CatalogPage() {
   const { store } = useStore()
   const storeId = store?.id
   const { t, i18n } = useTranslation()
-  const language = i18n.resolvedLanguage === 'en' ? 'en' : 'uk'
+  const language = contentLanguage(i18n.resolvedLanguage)
   const { filters, setFilters, rememberProduct, restoreScroll, catalog } = useOutletContext<CatalogNavigation>()
   const { category, subcategory, search, size } = filters
   const [banner, setBanner] = useState<Banner | null | undefined>(undefined)

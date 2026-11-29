@@ -1,5 +1,4 @@
 import { supabaseConfigured, supabaseRequest } from './supabase'
-import type { StorefrontLanguageMode } from './storefrontLanguage'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ThemeSettings = {
@@ -7,14 +6,14 @@ export type ThemeSettings = {
   default_theme: ThemeMode
   full_width: boolean
   show_language_switch: boolean
-  default_language: StorefrontLanguageMode
+  default_language: string
 }
 export const defaultThemeSettings: ThemeSettings = {
   show_theme_switch: true,
   default_theme: 'system',
   full_width: false,
   show_language_switch: true,
-  default_language: 'auto',
+  default_language: 'en',
 }
 export const themeSettingsChanged = 'tatami:theme-settings-changed'
 export const themeStorageKey = (storeId: string) => `tatami.theme.${storeId}`

@@ -9,6 +9,7 @@ import { supabaseConfigured } from '../lib/supabase'
 import { contactsChanged, getStorefrontContacts, type StorefrontContacts } from '../lib/storefrontContacts'
 import { agreementPath } from '../content/agreement'
 import { ThemeSwitch } from './ThemeSwitch'
+import { LanguageSwitch } from './LanguageSwitch'
 import { useStorefrontTheme } from '../hooks/useStorefrontTheme'
 import { useStorefrontLanguage } from '../hooks/useStorefrontLanguage'
 import { LoadingIndicator } from './LoadingIndicator'
@@ -38,7 +39,7 @@ export function StoreLayout() {
   const { store, catalogRevision, loading, notFound, loadFailed, retryStore } = useStore()
   const { count } = useCart()
   const { isAuthenticated, token, user, initializing, restoreFailed } = useAuth()
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { pathname, key } = useLocation()
   const isHome = pathname === '/'
   const homeScrollPosition = useRef<number | null>(null)
@@ -51,7 +52,7 @@ export function StoreLayout() {
   const [standalone, setStandalone] = useState(() => isStandalone() || pwaLayoutPreview)
   const storeId = store?.id
   const { mode, theme, showThemeSwitch, showLanguageSwitch, defaultLanguage, fullWidth, selectTheme } = useStorefrontTheme(storeId)
-  const selectLanguage = useStorefrontLanguage(defaultLanguage, showLanguageSwitch)
+  const { choices, selectLanguage } = useStorefrontLanguage(storeId, showLanguageSwitch, defaultLanguage)
   const catalog = useStorefrontCatalog(storeId, filters, catalogRevision, isHome)
   const userId = user?.id
   const [crmAccess, setCrmAccess] = useState<{ storeId: string; userId: string; token: string } | null>(null)
@@ -183,8 +184,6 @@ export function StoreLayout() {
     )
   }
 
-  const nextLanguage = i18n.language === 'uk' ? 'en' : 'uk'
-  const nextLanguageName = nextLanguage === 'en' ? 'English' : 'Українська'
   const tabs: { to: string; icon: keyof typeof tabIcons; label: string; active?: boolean }[] = [
     { to: '/', icon: 'shop', label: t('Shop'), active: pathname.startsWith('/product/') },
     { to: '/cart', icon: 'cart', label: t('Cart'), active: pathname === '/checkout' },
@@ -217,9 +216,7 @@ export function StoreLayout() {
             <NavLink to="/login">{t('Sign in')}</NavLink>
           )}
           </>}
-          {showLanguageSwitch && <button type="button" className="text-btn nav__language" lang={nextLanguage} aria-label={nextLanguageName} onClick={() => selectLanguage(nextLanguage)}>
-            {nextLanguage === 'en' ? 'EN' : 'UA'}
-          </button>}
+          {showLanguageSwitch && choices.length > 1 && <LanguageSwitch choices={choices} selectLanguage={selectLanguage} />}
           {showThemeSwitch && <ThemeSwitch mode={mode} theme={theme} onChange={selectTheme} />}
         </nav>
       </header>

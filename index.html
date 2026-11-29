@@ -63,8 +63,8 @@
         const retryStartup = startup.querySelector('button')
         const showStartupError = () => {
           if (startup.hidden) return
-          let english = false
-          try { english = localStorage.getItem('tatami-language') === 'en' } catch {}
+          let english = true
+          try { english = localStorage.getItem('tatami-language')?.split('-')[0] !== 'uk' } catch {}
           const message = startup.querySelector('p')
           message.lang = retryStartup.lang = english ? 'en' : 'uk'
           message.textContent = navigator.onLine

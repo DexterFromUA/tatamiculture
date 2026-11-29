@@ -1,5 +1,5 @@
 const cachePrefix = 'tatami-offline-'
-const cacheName = cachePrefix + 'v2'
+const cacheName = cachePrefix + 'v3'
 const offlinePage = '/offline.html'
 const offlineIcon = '/apple-touch-icon.png'
 const badgeCacheName = 'tatami-push-state'
@@ -45,7 +45,7 @@ self.addEventListener('fetch', event => {
         clearTimeout(timeout)
       }
       return (await caches.match(offlinePage, { cacheName })) ?? new Response(
-        '<!doctype html><html lang="uk"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>tatami.culture</title><h1>Немає інтернет-з’єднання</h1><a href="">Спробувати ще раз</a></html>',
+        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>tatami.culture</title><h1>No internet connection</h1><a href="">Try again</a></html>',
         { headers: { 'Content-Type': 'text/html; charset=utf-8' } },
       )
     })())

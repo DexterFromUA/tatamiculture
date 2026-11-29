@@ -1,3 +1,4 @@
+import { contentLanguage } from '../lib/storefrontLanguage'
 import { LocalImagePreview } from '../components/LocalImagePreview'
 import { CatalogCostInput } from '../components/CatalogCostInput'
 import { VariantCostEditor } from '../components/VariantCostEditor'
@@ -73,7 +74,7 @@ type CatalogProduct = ProductText & {
 
 function ProductTimestamps({ product }: { product: CatalogProduct }) {
   const { t, i18n } = useTranslation()
-  const formatter = new Intl.DateTimeFormat(i18n.resolvedLanguage === 'en' ? 'en-GB' : 'uk-UA', {
+  const formatter = new Intl.DateTimeFormat(contentLanguage(i18n.resolvedLanguage) === 'uk' ? 'uk-UA' : 'en-GB', {
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kyiv',
   })
   return <div className="catalog-product-dates">
@@ -162,7 +163,7 @@ function setProductCategories(productIds: string[], categoryIds: string[], token
 function toDraft(product: CatalogProduct, language?: string): Draft {
   const names = { uk: product.name_uk ?? '', en: product.name_en ?? '' }
   const descriptions = { uk: product.description_uk ?? '', en: product.description_en ?? '' }
-  const editorLanguage = language === 'en' ? 'en' : 'uk'
+  const editorLanguage = contentLanguage(language)
   if (!names.uk.trim() && !names.en.trim()) names[editorLanguage] = product.name
   if (!descriptions.uk.trim() && !descriptions.en.trim()) descriptions[editorLanguage] = product.description
   return {

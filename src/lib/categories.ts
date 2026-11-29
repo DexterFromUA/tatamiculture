@@ -1,9 +1,10 @@
 import type { CatalogCategory, Product } from '../types'
+import { contentLanguage } from './storefrontLanguage'
 
 export function categoryLabel(category: Pick<CatalogCategory, 'name' | 'name_uk' | 'name_en'>, language?: string) {
   const uk = category.name_uk?.trim()
   const en = category.name_en?.trim()
-  return (language === 'en' ? en || uk : uk || en) || category.name
+  return (contentLanguage(language) === 'en' ? en || uk : uk || en) || category.name
 }
 
 export function categoryGroups(categories: CatalogCategory[], language?: string) {
