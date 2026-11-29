@@ -1,6 +1,24 @@
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
-import { defineConfig, type ProxyOptions } from 'vite'
+import { defineConfig, type Plugin, type ProxyOptions } from 'vite'
+
+function storefrontPreviewConfig(): Plugin {
+  let settings: { url?: string; key?: string }
+  return {
+    name: 'tatami-storefront-preview-config',
+    apply: 'build',
+    configResolved({ env }) {
+      settings = { url: env.VITE_SUPABASE_URL, key: env.VITE_SUPABASE_ANON_KEY }
+    },
+    generateBundle() {
+      if (settings.url && settings.key) this.emitFile({
+        type: 'asset',
+        fileName: '__tatami-preview.json',
+        source: JSON.stringify(settings),
+      })
+    },
+  }
+}
 
 function mantoProxy(market: 'eu' | 'pl'): [string, ProxyOptions] {
   const prefix = `/__manto-source/${market}`
@@ -23,7 +41,8 @@ function mantoProxy(market: 'eu' | 'pl'): [string, ProxyOptions] {
 export default defineConfig({
   plugins: [
     react(),
-    babel({ presets: [reactCompilerPreset()] })
+    babel({ presets: [reactCompilerPreset()] }),
+    storefrontPreviewConfig(),
   ],
   server: {
     proxy: Object.fromEntries([mantoProxy('eu'), mantoProxy('pl')]),

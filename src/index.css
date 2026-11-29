@@ -1856,6 +1856,7 @@ textarea {
 .cart-summary__detail strong { white-space: nowrap; font-size: .85rem; }
 .cart-summary .summary { margin: 8px 0 0; padding: 20px 0; }
 .cart-summary .btn { justify-content: space-between; gap: 12px; }
+.checkout-page { overflow-wrap: anywhere; }
 .checkout-layout { grid-template-columns: minmax(0, 1.2fr) minmax(300px, .8fr); gap: 18px; }
 .checkout-form, .checkout-summary { padding: clamp(24px, 3vw, 32px); }
 .checkout-form__head { padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
@@ -1864,6 +1865,9 @@ textarea {
 .checkout-contact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
 .checkout-contact .field { min-width: 0; margin: 0; }
 .checkout-form .field > label { color: var(--muted); font-size: .75rem; font-weight: 600; }
+.checkout-form .field { grid-template-columns: minmax(0, 1fr); }
+.checkout-form .field > :is(input, select, textarea) { min-width: 0; }
+.checkout-summary .payment-methods { min-width: 0; }
 .checkout-summary .payment-methods legend { padding: 0 8px 0 0; font-weight: 700; }
 .checkout-summary .payment-methods legend { width: 100%; }
 .payment-methods__heading { display: flex; align-items: center; gap: 12px; }
@@ -1885,7 +1889,10 @@ textarea {
 .checkout-total { gap: 12px; }
 .checkout-total strong { overflow-wrap: anywhere; text-align: right; }
 .checkout-summary__note { padding-top: 16px; border-top: 1px solid var(--line); line-height: 1.5; }
-@media (max-width: 800px) { .checkout-layout { grid-template-columns: 1fr; } .cart-page__layout { grid-template-columns: 1fr; } }
+@media (max-width: 800px) {
+  .checkout-layout { grid-template-columns: minmax(0, 1fr); }
+  .cart-page__layout { grid-template-columns: 1fr; }
+}
 @media (max-width: 600px) {
   .cart-hero, .checkout-hero { padding: 28px 24px; }
   .cart-page .line-list { padding: 0 16px; }
