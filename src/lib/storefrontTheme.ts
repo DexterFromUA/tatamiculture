@@ -30,9 +30,9 @@ export function resolveTheme(mode: ThemeMode, systemDark: boolean): 'light' | 'd
   return mode === 'system' ? systemDark ? 'dark' : 'light' : mode
 }
 
-export async function getThemeSettings(storeId: string): Promise<ThemeSettings> {
+export async function getThemeSettings(storeId: string, signal?: AbortSignal): Promise<ThemeSettings> {
   if (!supabaseConfigured) return { ...defaultThemeSettings }
-  const rows = await supabaseRequest<ThemeSettings[]>(`/rest/v1/storefront_theme_settings?store_id=eq.${encodeURIComponent(storeId)}&select=*`, { cache: 'no-store' })
+  const rows = await supabaseRequest<ThemeSettings[]>(`/rest/v1/storefront_theme_settings?store_id=eq.${encodeURIComponent(storeId)}&select=*`, { cache: 'no-store', signal })
   return { ...defaultThemeSettings, ...rows[0] }
 }
 

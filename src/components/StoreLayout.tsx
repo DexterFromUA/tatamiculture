@@ -53,8 +53,9 @@ export function StoreLayout() {
   const [scrollState, setScrollState] = useState({ headerVisible: true, showTopButton: false })
   const [standalone, setStandalone] = useState(() => isStandalone() || pwaLayoutPreview)
   const storeId = store?.id
-  const { mode, theme, showThemeSwitch, showLanguageSwitch, defaultLanguage, fullWidth, selectTheme } = useStorefrontTheme(storeId)
-  const { choices, selectLanguage } = useStorefrontLanguage(storeId, showLanguageSwitch, defaultLanguage)
+  const { mode, theme, showThemeSwitch, showLanguageSwitch, defaultLanguage, settingsReady, fullWidth, selectTheme } = useStorefrontTheme(storeId)
+  const { choices, selectLanguage, languageReady } = useStorefrontLanguage(storeId, showLanguageSwitch, defaultLanguage, settingsReady)
+  const opening = loading || (store !== null && !languageReady)
   const catalog = useStorefrontCatalog(storeId, filters, catalogRevision, isHome)
   const userId = user?.id
   const [crmAccess, setCrmAccess] = useState<{ storeId: string; userId: string; token: string } | null>(null)
@@ -69,10 +70,10 @@ export function StoreLayout() {
   }, [])
 
   useEffect(() => {
-    if (standalone && !loading && !(loadFailed && !navigator.onLine)) {
+    if (standalone && !opening && !(loadFailed && !navigator.onLine)) {
       window.dispatchEvent(new Event('tatami-app-ready'))
     }
-  }, [standalone, loading, loadFailed])
+  }, [standalone, opening, loadFailed])
 
   useLayoutEffect(() => {
     const previousRestoration = window.history.scrollRestoration
@@ -165,7 +166,7 @@ export function StoreLayout() {
     }
   }, [store])
 
-  if (loading) {
+  if (opening) {
     return <LoadingIndicator label={t('Opening store…')} />
   }
 

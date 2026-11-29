@@ -1,24 +1,29 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { defaultThemeSettings, getThemeSettings, readThemePreference, resolveTheme, themeSettingsChanged, themeStorageKey, type ThemeMode } from '../lib/storefrontTheme'
+import { defaultThemeSettings, getThemeSettings, readThemePreference, resolveTheme, themeSettingsChanged, themeStorageKey, type ThemeMode, type ThemeSettings } from '../lib/storefrontTheme'
 
 export function useStorefrontTheme(storeId?: string) {
-  const [settings, setSettings] = useState(defaultThemeSettings)
+  const [loaded, setLoaded] = useState<{ storeId: string; settings: ThemeSettings }>()
   const [preference, setPreference] = useState<ThemeMode | null>(null)
-  const [loadedStoreId, setLoadedStoreId] = useState<string>()
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const loadedSettings = loaded?.storeId === storeId ? loaded?.settings : undefined
+  const settings = loadedSettings ?? defaultThemeSettings
   const mode = settings.show_theme_switch ? preference ?? settings.default_theme : settings.default_theme
   const theme = resolveTheme(mode, systemDark)
 
   useEffect(() => {
     if (!storeId) return
-    let active = true
-    let request = 0
+    let request: AbortController | undefined
     const load = () => {
-      const current = ++request
-      void getThemeSettings(storeId).then(value => {
-        if (active && current === request) { setSettings(value); setLoadedStoreId(storeId) }
+      request?.abort()
+      const current = new AbortController()
+      request = current
+      const timeout = AbortSignal.timeout(5000)
+      const signal = AbortSignal.any?.([current.signal, timeout]) ?? timeout
+      void getThemeSettings(storeId, signal).then(settings => {
+        if (!current.signal.aborted) setLoaded({ storeId, settings })
       }).catch(() => {
-        if (active && current === request) setLoadedStoreId(storeId)
+        if (!current.signal.aborted) setLoaded(previous =>
+          previous?.storeId === storeId ? previous : { storeId, settings: defaultThemeSettings })
       })
     }
     const syncPreference = () => setPreference(readThemePreference(storeId))
@@ -26,7 +31,11 @@ export function useStorefrontTheme(storeId?: string) {
     load()
     window.addEventListener(themeSettingsChanged, load)
     window.addEventListener('storage', syncPreference)
-    return () => { active = false; window.removeEventListener(themeSettingsChanged, load); window.removeEventListener('storage', syncPreference) }
+    return () => {
+      request?.abort()
+      window.removeEventListener(themeSettingsChanged, load)
+      window.removeEventListener('storage', syncPreference)
+    }
   }, [storeId])
 
   useEffect(() => {
@@ -37,11 +46,11 @@ export function useStorefrontTheme(storeId?: string) {
   }, [])
 
   useLayoutEffect(() => {
-    if (!storeId || loadedStoreId !== storeId) return
+    if (!loadedSettings) return
     document.documentElement.dataset.theme = theme
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#161411' : '#fafafa')
     try { localStorage.setItem('tatami.resolved-theme', theme) } catch { /* The current theme still applies without storage. */ }
-  }, [theme, storeId, loadedStoreId])
+  }, [theme, loadedSettings])
 
   const selectTheme = (next: ThemeMode) => {
     if (!storeId) return
@@ -55,6 +64,7 @@ export function useStorefrontTheme(storeId?: string) {
     showThemeSwitch: settings.show_theme_switch,
     showLanguageSwitch: settings.show_language_switch,
     defaultLanguage: settings.default_language,
+    settingsReady: loadedSettings !== undefined,
     fullWidth: settings.full_width,
     selectTheme,
   }

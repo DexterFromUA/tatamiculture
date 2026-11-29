@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import i18n from '../i18n'
 import { detectBrowserLanguage, englishLanguage, getLanguageTranslations, languagePacksChanged, languagePreferenceKey, listLanguageChoices, readLanguagePreference, type LanguageChoice } from '../lib/storefrontLanguage'
 
 const browserLanguages = () => navigator.languages?.length ? navigator.languages : [navigator.language]
+const requestTimeout = 5000
 
-export function useStorefrontLanguage(storeId: string | undefined, showSwitch: boolean, defaultLanguage: string) {
+export function useStorefrontLanguage(storeId: string | undefined, showSwitch: boolean, defaultLanguage: string, settingsReady: boolean) {
   const [preference, setPreference] = useState(readLanguagePreference)
   const [preferredLanguages, setPreferredLanguages] = useState(browserLanguages)
   const [loaded, setLoaded] = useState<{ storeId: string; choices: LanguageChoice[] } | null>(null)
+  const [readyStoreId, setReadyStoreId] = useState<string>()
   const available = loaded?.storeId === storeId ? loaded?.choices : undefined
   const choices = [englishLanguage, ...(available ?? [])]
   const locales = new Set(choices.map(choice => choice.locale))
@@ -35,9 +37,14 @@ export function useStorefrontLanguage(storeId: string | undefined, showSwitch: b
       request?.abort()
       const current = new AbortController()
       request = current
-      void listLanguageChoices(storeId, current.signal).then(choices => {
+      const timeout = AbortSignal.timeout(requestTimeout)
+      const signal = AbortSignal.any?.([current.signal, timeout]) ?? timeout
+      void listLanguageChoices(storeId, signal).then(choices => {
         if (!current.signal.aborted) setLoaded({ storeId, choices })
-      }).catch(() => { /* Keep showing the currently available languages. */ })
+      }).catch(() => {
+        if (!current.signal.aborted) setLoaded(previous =>
+          previous?.storeId === storeId ? previous : { storeId, choices: [] })
+      })
     }
     load()
     window.addEventListener(languagePacksChanged, load)
@@ -47,27 +54,36 @@ export function useStorefrontLanguage(storeId: string | undefined, showSwitch: b
     }
   }, [storeId])
 
-  useLayoutEffect(() => {
-    if (!storeId || language === englishLanguage.locale) {
-      if (i18n.language !== englishLanguage.locale) void i18n.changeLanguage(englishLanguage.locale)
-      return
-    }
+  useEffect(() => {
+    if (!storeId || !settingsReady || !available) return
     const request = new AbortController()
-    void getLanguageTranslations(storeId, language, request.signal).then(translations => {
-      if (request.signal.aborted) return
-      if (i18n.hasResourceBundle(language, 'translation')) i18n.removeResourceBundle(language, 'translation')
-      i18n.addResourceBundle(language, 'translation', translations)
-      void i18n.changeLanguage(language)
-    }).catch(() => {
-      if (!request.signal.aborted) void i18n.changeLanguage(englishLanguage.locale)
-    })
+    const activate = async () => {
+      let next = language
+      if (language !== englishLanguage.locale) {
+        const timeout = AbortSignal.timeout(requestTimeout)
+        const signal = AbortSignal.any?.([request.signal, timeout]) ?? timeout
+        try {
+          const translations = await getLanguageTranslations(storeId, language, signal)
+          if (request.signal.aborted) return
+          if (i18n.hasResourceBundle(language, 'translation')) i18n.removeResourceBundle(language, 'translation')
+          i18n.addResourceBundle(language, 'translation', translations)
+        } catch {
+          if (request.signal.aborted) return
+          // Keep a working translation when its refresh fails.
+          if (i18n.language !== language || !i18n.hasResourceBundle(language, 'translation')) next = englishLanguage.locale
+        }
+      }
+      await i18n.changeLanguage(next)
+      if (!request.signal.aborted) setReadyStoreId(storeId)
+    }
+    void activate()
     return () => request.abort()
-  }, [storeId, language, available])
+  }, [storeId, settingsReady, language, available])
 
   const selectLanguage = (next: string) => {
     setPreference(next)
     try { localStorage.setItem(languagePreferenceKey, next) } catch { /* Keep the current choice in memory. */ }
   }
 
-  return { choices, selectLanguage }
+  return { choices, selectLanguage, languageReady: Boolean(storeId && readyStoreId === storeId) }
 }
