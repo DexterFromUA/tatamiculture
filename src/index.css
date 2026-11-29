@@ -2724,8 +2724,10 @@ input[type="date"] { color-scheme: light; }
   background-size: 16px 16px;
 }
 
-/* iOS zooms into focused text controls when their font is smaller than 16px. */
 @media (any-pointer: coarse) {
+  :root { -webkit-tap-highlight-color: transparent; }
+
+  /* iOS zooms into focused text controls when their font is smaller than 16px. */
   :is(input:not([type="button"], [type="checkbox"], [type="color"], [type="file"], [type="hidden"], [type="image"], [type="radio"], [type="range"], [type="reset"], [type="submit"]), select, textarea) {
     font-size: max(16px, 1em) !important;
   }

@@ -196,7 +196,7 @@ export function StoreLayout() {
 
   return (
     <div className={`shell${standalone ? ' shell--standalone' : ''}${fullWidth ? ' shell--full-width' : ''}`}>
-      {standalone && isHome && !initializing && !restoreFailed && <PushNotificationsPrompt token={token} />}
+      {standalone && isHome && !initializing && !restoreFailed && token && <PushNotificationsPrompt token={token} />}
       <header className={`topbar${isHome ? ' topbar--scroll' : ''}${isHome && !scrollState.headerVisible ? ' topbar--hidden' : ''}`} inert={isHome && !scrollState.headerVisible}>
         <NavLink to="/" className="brand">
           <img className="brand__mark" src="/tatami-mark-transparent.png" alt="" />
