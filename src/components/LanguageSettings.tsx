@@ -137,7 +137,7 @@ export function LanguageSettings({ heading, active }: { heading: { number: strin
   return <>
     <SettingsSectionHeading {...heading} />
     {error && <p className="error" role="alert">{t(error)}</p>}
-    {draft && <form id={formId} className="form" onSubmit={event => {
+    {draft && <form id={formId} className="form language-settings__preferences" onSubmit={event => {
       event.preventDefault()
       void save()
     }}>
@@ -148,7 +148,7 @@ export function LanguageSettings({ heading, active }: { heading: { number: strin
         }} />
         {t('Show language switch in the header')}
       </label>
-      <label className="field">
+      <label className="field language-settings__default">
         <span>{t('Default language')}</span>
         <select value={draft.default_language} disabled={saving || packBusy} onChange={event => {
           setDraft({ ...draft, default_language: event.target.value })
@@ -163,20 +163,29 @@ export function LanguageSettings({ heading, active }: { heading: { number: strin
       {saved && <p className="success" role="status">{t('Saved')}</p>}
     </form>}
     <section className="settings-card language-settings">
-      <ul aria-label={t('Languages')}>
+      <header className="banner-settings__header"><h3>{t('Languages')}</h3></header>
+      <ul className="language-settings__list" aria-label={t('Languages')}>
         {languages.map(choice => <li key={choice.locale}>
-          <LanguageIcon icon={choice.icon} />
-          <span lang={choice.locale}>{choice.name}</span>
-          <small className="muted">{choice.locale}</small>
+          <div className="language-settings__identity">
+            <LanguageIcon icon={choice.icon} />
+            <div className="language-settings__name">
+              <strong lang={choice.locale}>{choice.name}</strong>
+              <small>{choice.locale.toUpperCase()}</small>
+            </div>
+          </div>
           {choice.locale !== englishLanguage.locale
             && <button type="button" className="language-settings__action text-btn" disabled={!token || packBusy || saving}
               aria-label={t('Remove language {{name}}', { name: choice.name })}
               onClick={() => void remove(choice.locale)}>{t('Remove')}</button>}
         </li>)}
       </ul>
-      <button type="button" className="text-btn" onClick={downloadLanguageTemplate}>{t('Download English language template')}</button>
-      <p id={hintId} className="muted">{t('Change the locale and name in the JSON file. Translate the values and keep the keys and placeholders. Uploading the same locale replaces its translations.')}</p>
-      <form onSubmit={event => {
+      <div className="language-settings__upload">
+      <div className="language-settings__upload-header">
+        <h3>{t('Upload language')}</h3>
+        <button type="button" className="text-btn" onClick={downloadLanguageTemplate}>{t('Download English language template')}</button>
+      </div>
+      <p id={hintId} className="language-settings__hint muted">{t('Change the locale and name in the JSON file. Translate the values and keep the keys and placeholders. Uploading the same locale replaces its translations.')}</p>
+      <form className="language-settings__upload-form" onSubmit={event => {
         event.preventDefault()
         void upload(event.currentTarget)
       }}>
@@ -192,6 +201,7 @@ export function LanguageSettings({ heading, active }: { heading: { number: strin
         <button type="submit" className="btn" disabled={!token || packBusy}>{t(packBusy ? 'Saving…' : 'Upload language')}</button>
       </form>
       {packStatus && <p className="success" role="status">{t(packStatus)}</p>}
+      </div>
     </section>
     <CrmSaveBar open={active && (Boolean(dirty) || saving)} form={formId} busy={saving} disabled={!token || packBusy} onCancel={() => {
       setDraft(baseline)
