@@ -8,6 +8,7 @@ export const bannerIcon = '/tatami-mark-transparent.png'
 export const bannerSizeLimits = { minWidth: 50, maxWidth: 100, minHeight: 140, maxHeight: 1600 }
 export const bannerTextShare = { min: 20, max: 80, default: 50 }
 export const bannerTextPosition = { min: 0, max: 100, default: 50 }
+export const bannerMediaPosition = { min: 0, max: 100, default: 50 }
 export const bannerSlideInterval = { min: 2, max: 60, default: 5 }
 export type BannerDevice = 'desktop' | 'mobile'
 export type BannerContentMode = 'text' | 'both' | 'media'
@@ -60,6 +61,8 @@ export type BannerDeviceSettings = BannerCopy & {
   text_overlay_outline_width: number
   text_overlay_shadow_blur: number
   show_full_media: boolean
+  media_x_percent: number
+  media_y_percent: number
   autoplay_slides: boolean
   slide_interval_seconds: number
 }
@@ -80,9 +83,14 @@ export const defaultBannerAdvancedSettings: Omit<BannerDeviceSettings, keyof Ban
   text_overlay_outline_width: 0,
   text_overlay_shadow_blur: 0,
   show_full_media: false,
+  media_x_percent: bannerMediaPosition.default,
+  media_y_percent: bannerMediaPosition.default,
   autoplay_slides: true,
   slide_interval_seconds: bannerSlideInterval.default,
 }
+
+type MediaPositionKey = 'media_x_percent' | 'media_y_percent'
+type StoredBannerDeviceSettings = Omit<BannerDeviceSettings, MediaPositionKey> & Partial<Pick<BannerDeviceSettings, MediaPositionKey>>
 
 export type Banner = Partial<LegacyBannerLayout> & Partial<BannerCopy> & {
   store_id: string
@@ -94,8 +102,8 @@ export type Banner = Partial<LegacyBannerLayout> & Partial<BannerCopy> & {
   image_url: string
   image_path: string
   images?: BannerImage[]
-  desktop_settings?: BannerDeviceSettings | null
-  mobile_settings?: BannerDeviceSettings | null
+  desktop_settings?: StoredBannerDeviceSettings | null
+  mobile_settings?: StoredBannerDeviceSettings | null
   settings_revision?: number
 }
 
@@ -104,10 +112,14 @@ export function bannerDeviceForWidth(width: number): BannerDevice {
 }
 
 export function bannerSettingsForDevice(banner: Banner | null | undefined, device: BannerDevice): BannerDeviceSettings {
-  const settings = banner?.[`${device}_settings`]
-  if (settings) return settings
-
   const defaults = defaultBannerAdvancedSettings
+  const settings = banner?.[`${device}_settings`]
+  if (settings) return {
+    ...settings,
+    media_x_percent: settings.media_x_percent ?? defaults.media_x_percent,
+    media_y_percent: settings.media_y_percent ?? defaults.media_y_percent,
+  }
+
   const images = banner?.images?.filter(image => typeof image?.url === 'string' && image.url) ?? []
   return {
     enabled: banner?.enabled !== false,

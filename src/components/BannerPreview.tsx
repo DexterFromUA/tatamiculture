@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../lib/api'
-import { bannerDeviceForWidth, bannerIcon, bannerSizeLimits, type BannerDevice, type BannerDeviceSettings, type BannerImage } from '../lib/banner'
+import { bannerDeviceForWidth, bannerIcon, bannerMediaPosition, bannerSizeLimits, bannerTextPosition, type BannerDevice, type BannerDeviceSettings, type BannerImage } from '../lib/banner'
 import { StorefrontBanner } from './StorefrontBanner'
 
 const viewports = { desktop: 1280, mobile: 390 }
@@ -15,14 +15,35 @@ function bounded(value: number, min: number, max: number) {
   return Math.round(Math.max(min, Math.min(max, value)))
 }
 
-export function BannerPreview({ banner, device, storeId, storeName, files, busy, onHeightChange, onChange }: {
+type PositionTarget = 'text' | 'media'
+
+function positionTravel(target: PositionTarget, control: HTMLButtonElement) {
+  const container = control.parentElement
+  if (target === 'text') {
+    const overlay = container?.parentElement?.getBoundingClientRect()
+    const text = container?.getBoundingClientRect()
+    return overlay && text ? { x: Math.max(0, overlay.width - text.width), y: Math.max(0, overlay.height - text.height) } : null
+  }
+
+  const media = container?.querySelector('img, video')
+  if (!media) return null
+  const naturalWidth = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth
+  const naturalHeight = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight
+  if (!naturalWidth || !naturalHeight) return null
+
+  const { width, height } = media.getBoundingClientRect()
+  const scale = Math.max(width / naturalWidth, height / naturalHeight)
+  // Increasing object-position moves the cropped media towards the opposite edge.
+  return { x: width - naturalWidth * scale, y: height - naturalHeight * scale }
+}
+
+export function BannerPreview({ banner, device, storeId, storeName, files, busy, onChange }: {
   banner: BannerDeviceSettings
   device: BannerDevice
   storeId: string
   storeName: string
   files: File[]
   busy: boolean
-  onHeightChange: (height: number) => void
   onChange: (layout: Partial<BannerDeviceSettings>) => void
 }) {
   const { t, i18n } = useTranslation()
@@ -32,10 +53,20 @@ export function BannerPreview({ banner, device, storeId, storeName, files, busy,
   const [localSlides, setLocalSlides] = useState<BannerImage[]>([])
   const [fallbackSlides, setFallbackSlides] = useState<BannerImage[]>([])
   const [metrics, setMetrics] = useState({ scale: 0, height: 0 })
+  const [positioning, setPositioning] = useState<PositionTarget | null>(null)
   const frame = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLDivElement>(null)
   const hero = useRef<HTMLElement>(null)
   const drag = useRef<AbortController | null>(null)
+  const positionDrag = useRef<{
+    target: PositionTarget
+    pointerId: number
+    clientX: number
+    clientY: number
+    startX: number
+    startY: number
+    travel: { x: number; y: number }
+  } | null>(null)
   const viewportWidth = device === currentDevice ? windowSize.width : viewports[device]
   const typographyWidth = device === currentDevice ? windowSize.viewport : viewportWidth
   const showMedia = banner.content_mode !== 'text'
@@ -43,6 +74,12 @@ export function BannerPreview({ banner, device, storeId, storeName, files, busy,
   const needsFallback = showMedia && images.length === 0 && files.length === 0
   const slides = showMedia ? (needsFallback ? fallbackSlides : [...images, ...localSlides]) : []
   const media = slides.length ? slides[slide % slides.length] : undefined
+  const canMoveMedia = Boolean(media) && !banner.show_full_media && !busy
+  const canMoveText = banner.content_mode === 'both' && banner.text_overlay && !busy
+  const showPosition = positioning === 'text' ? canMoveText : positioning === 'media' && canMoveMedia
+  const formatPosition = (target: PositionTarget) => t('Horizontal {{x}}% · Vertical {{y}}%', {
+    x: banner[`${target}_x_percent`], y: banner[`${target}_y_percent`],
+  })
 
   useEffect(() => () => drag.current?.abort(), [busy])
 
@@ -75,22 +112,19 @@ export function BannerPreview({ banner, device, storeId, storeName, files, busy,
   useLayoutEffect(() => {
     const frameElement = frame.current
     const canvasElement = canvas.current
-    const bannerElement = hero.current
-    if (!frameElement || !canvasElement || !bannerElement) return
+    if (!frameElement || !canvasElement) return
     const measure = () => {
       const scale = frameElement.clientWidth / viewportWidth
       const height = canvasElement.offsetHeight * scale
       if (!scale) return
-      onHeightChange(bannerElement.offsetHeight)
       setMetrics(current => current.scale === scale && current.height === height ? current : { scale, height })
     }
     const observer = new ResizeObserver(measure)
     observer.observe(frameElement)
     observer.observe(canvasElement)
-    observer.observe(bannerElement)
     measure()
     return () => observer.disconnect()
-  }, [viewportWidth, onHeightChange])
+  }, [viewportWidth])
 
   const startResize = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const element = hero.current
@@ -122,6 +156,57 @@ export function BannerPreview({ banner, device, storeId, storeName, files, busy,
     window.addEventListener('blur', () => request.abort(), options)
   }
 
+  const updatePosition = (target: PositionTarget, x: number, y: number) => {
+    const { min, max } = target === 'text' ? bannerTextPosition : bannerMediaPosition
+    const nextX = bounded(x, min, max)
+    const nextY = bounded(y, min, max)
+    if (nextX !== banner[`${target}_x_percent`] || nextY !== banner[`${target}_y_percent`]) {
+      onChange({ [`${target}_x_percent`]: nextX, [`${target}_y_percent`]: nextY })
+    }
+  }
+
+  const startPositionDrag = (target: PositionTarget, event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || !event.isPrimary) return
+    const travel = positionTravel(target, event.currentTarget)
+    if (!travel || (Math.abs(travel.x) < 1 && Math.abs(travel.y) < 1)) return
+
+    const { pointerId, clientX, clientY } = event
+    event.currentTarget.setPointerCapture(pointerId)
+    positionDrag.current = { target, pointerId, clientX, clientY, travel,
+      startX: banner[`${target}_x_percent`], startY: banner[`${target}_y_percent`] }
+    setPositioning(target)
+  }
+
+  const movePosition = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = positionDrag.current
+    if (!start || event.pointerId !== start.pointerId) return
+
+    const x = Math.abs(start.travel.x) >= 1 ? (event.clientX - start.clientX) * 100 / start.travel.x : 0
+    const y = Math.abs(start.travel.y) >= 1 ? (event.clientY - start.clientY) * 100 / start.travel.y : 0
+    updatePosition(start.target, start.startX + x, start.startY + y)
+  }
+
+  const positionControl = (target: PositionTarget) => <button type="button"
+    className={`banner-layout__position-control banner-layout__move-${target}`}
+    aria-label={`${t(target === 'text' ? 'Drag to move banner text or use the arrow keys' : 'Drag to move banner media or use the arrow keys')}. ${formatPosition(target)}`}
+    onPointerDown={event => startPositionDrag(target, event)} onPointerMove={movePosition}
+    onLostPointerCapture={event => {
+      if (event.pointerId !== positionDrag.current?.pointerId) return
+      positionDrag.current = null
+      setPositioning(null)
+    }}
+    onKeyDown={event => {
+      const x = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+      const y = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+      if (!x && !y) return
+      const travel = positionTravel(target, event.currentTarget)
+      if (!travel) return
+      event.preventDefault()
+      const step = event.shiftKey ? 10 : 1
+      updatePosition(target, banner[`${target}_x_percent`] + (Math.abs(travel.x) >= 1 ? x * Math.sign(travel.x) * step : 0),
+        banner[`${target}_y_percent`] + (Math.abs(travel.y) >= 1 ? y * Math.sign(travel.y) * step : 0))
+    }} />
+
   return <div className="banner-settings__preview">
     <div className="banner-layout__frame" ref={frame} style={{ maxWidth: viewportWidth, height: metrics.height || 240 }}>
       <div className="banner-layout__canvas" ref={canvas} style={{
@@ -130,11 +215,13 @@ export function BannerPreview({ banner, device, storeId, storeName, files, busy,
       } as CSSProperties}>
         <div className="banner-layout__topbar">{storeName}</div>
         <div className="banner-layout__main">
-          <StorefrontBanner banner={banner} device={device} storeName={storeName} language={i18n.resolvedLanguage === 'en' ? 'en' : 'uk'} headerRef={hero}>
+          <StorefrontBanner banner={banner} device={device} storeName={storeName} language={i18n.resolvedLanguage === 'en' ? 'en' : 'uk'}
+            headerRef={hero} overlayControl={canMoveText ? positionControl('text') : undefined}>
             {showMedia && <div className={`storefront-hero__image${media ? '' : ' storefront-hero__image--site-icon'}`}>
               {media?.type === 'video'
                 ? <video src={media.url} muted playsInline preload="metadata" />
                 : <img src={media?.url ?? bannerIcon} alt="" />}
+              {canMoveMedia && positionControl('media')}
             </div>}
             <button type="button" className="banner-layout__handle" aria-label={t('Resize banner')}
               disabled={busy} onPointerDown={startResize}
@@ -155,6 +242,7 @@ export function BannerPreview({ banner, device, storeId, storeName, files, busy,
           </StorefrontBanner>
         </div>
       </div>
+      {positioning && showPosition && <div className="banner-layout__media-position" aria-hidden="true">{formatPosition(positioning)}</div>}
     </div>
 
     {slides.length > 1 && <div className="banner-layout__slides">

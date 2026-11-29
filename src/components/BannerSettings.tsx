@@ -60,7 +60,6 @@ export function BannerSettings() {
   const advancedId = useId()
   const [device, setDevice] = useState(() => bannerDeviceForWidth(document.documentElement.clientWidth))
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [previewHeight, setPreviewHeight] = useState(400)
   const [drafts, setDrafts] = useState<Record<BannerDevice, BannerDraft> | null>(null)
   const [row, setRow] = useState<Banner | null>(null)
   const [busy, setBusy] = useState(false)
@@ -171,7 +170,15 @@ export function BannerSettings() {
 
   const banner = draft?.settings
   return <section className="settings-card banner-settings" aria-labelledby={headingId}>
-    <header className="banner-settings__header"><h3 id={headingId}>{t('Homepage banner')}</h3></header>
+    <header className="banner-settings__header">
+      <h3 id={headingId}>{t('Homepage banner')}</h3>
+      {banner?.enabled && store && <button className="text-btn banner-settings__reset" type="button" disabled={busy} onClick={() => {
+        setError('')
+        updateDraft(current => ({
+          ...current, intervalInput: null, settings: { ...current.settings, ...defaultBannerAdvancedSettings },
+        }))
+      }}>{t('Reset settings')}</button>}
+    </header>
     {error && <p className="error" role="alert">{t(error)}</p>}
     {draft && banner && store && <>
       <fieldset className="banner-layout__devices" disabled={busy}>
@@ -189,7 +196,7 @@ export function BannerSettings() {
       </label>
       {banner.enabled && <>
         <BannerPreview key={device} banner={banner} device={device} storeId={store.id} storeName={store.name}
-          files={draft.files} busy={busy} onHeightChange={setPreviewHeight} onChange={updateSettings} />
+          files={draft.files} busy={busy} onChange={updateSettings} />
         <fieldset className="banner-layout__content banner-settings__content" data-device={device} disabled={busy}>
           <legend className="sr-only">{t(device === 'desktop' ? 'Desktop banner content' : 'Mobile banner content')}</legend>
           <div className="banner-layout__segments" data-mode={banner.content_mode}>
@@ -254,15 +261,9 @@ export function BannerSettings() {
           </svg>
         </button>
         <div id={advancedId} hidden={!advancedOpen}>
-          {advancedOpen && <BannerLayoutSettings banner={banner} previewHeight={previewHeight}
+          {advancedOpen && <BannerLayoutSettings banner={banner}
             busy={busy} intervalInput={draft.intervalInput}
             onIntervalInputChange={intervalInput => updateDraft(current => ({ ...current, intervalInput }))}
-            onReset={() => {
-              setError('')
-              updateDraft(current => ({
-                ...current, intervalInput: null, settings: { ...current.settings, ...defaultBannerAdvancedSettings },
-              }))
-            }}
             onChange={updateSettings} />}
         </div>
       </>}

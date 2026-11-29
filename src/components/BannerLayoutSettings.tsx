@@ -1,25 +1,15 @@
 import { useTranslation } from 'react-i18next'
-import { bannerOverlayTextColor, bannerSizeLimits, bannerSlideInterval, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShadow, bannerTextShare, type BannerDeviceSettings } from '../lib/banner'
+import { bannerOverlayTextColor, bannerSlideInterval, bannerTextOutline, bannerTextOverlayBackground, bannerTextShadow, bannerTextShare, type BannerDeviceSettings } from '../lib/banner'
 import { ToggleSwitch } from './ToggleSwitch'
 
-const { minWidth, maxWidth, minHeight, maxHeight } = bannerSizeLimits
-const textPositionOptions = [
-  { axis: 'x', label: 'Horizontal text position' },
-  { axis: 'y', label: 'Vertical text position' },
-] as const
-
-export function BannerLayoutSettings({ banner, previewHeight, busy, intervalInput, onIntervalInputChange, onReset, onChange }: {
+export function BannerLayoutSettings({ banner, busy, intervalInput, onIntervalInputChange, onChange }: {
   banner: BannerDeviceSettings
-  previewHeight: number
   busy: boolean
   intervalInput: string | null
   onIntervalInputChange: (value: string | null) => void
-  onReset: () => void
   onChange: (layout: Partial<BannerDeviceSettings>) => void
 }) {
   const { t } = useTranslation()
-  const width = banner.width_percent ?? 100
-  const height = banner.height_px ?? previewHeight
   const textShare = banner.text_percent ?? bannerTextShare.default
   const contentMode = banner.content_mode
   const textOverlay = contentMode === 'both' && banner.text_overlay
@@ -33,7 +23,6 @@ export function BannerLayoutSettings({ banner, previewHeight, busy, intervalInpu
 
   return <fieldset className="banner-layout" disabled={busy}>
     <section className="banner-layout__section">
-      <h4>{t('Banner layout')}</h4>
       <div className="banner-layout__appearance">
       <div className="banner-layout__color">
         <label>
@@ -43,21 +32,13 @@ export function BannerLayoutSettings({ banner, previewHeight, busy, intervalInpu
       </div>
     </div>
 
-    <div className="banner-layout__sizes">
+    {contentMode === 'both' && !textOverlay && <div className="banner-layout__sizes">
       <label className="field">
-        <span>{t('Banner width')} · {width}%</span>
-        <input type="range" min={minWidth} max={maxWidth} value={width} onChange={event => onChange({ width_percent: event.target.valueAsNumber })} />
-      </label>
-      <label className="field">
-        <span>{t('Banner height')} · {height} px</span>
-        <input type="range" min={minHeight} max={maxHeight} value={Math.min(maxHeight, Math.max(minHeight, height))} onChange={event => onChange({ height_px: event.target.valueAsNumber })} />
-      </label>
-      {contentMode === 'both' && !textOverlay && <label className="field">
         <span>{t('Text {{text}}% · Media {{media}}%', { text: textShare, media: 100 - textShare })}</span>
         <input type="range" min={bannerTextShare.min} max={bannerTextShare.max} value={textShare}
           onChange={event => onChange({ text_percent: event.target.valueAsNumber })} />
-      </label>}
-    </div>
+      </label>
+    </div>}
 
     {contentMode === 'both' && <label className="switch-field banner-layout__text-overlay">
       <ToggleSwitch checked={textOverlay} onChange={event => onChange({ text_overlay: event.target.checked })} />
@@ -66,17 +47,6 @@ export function BannerLayoutSettings({ banner, previewHeight, busy, intervalInpu
     </section>
     {textOverlay && <section className="banner-layout__section">
       <h4>{t('Text over media')}</h4>
-      <div className="banner-layout__sizes">
-      {textPositionOptions.map(({ axis, label }) => {
-        const key = `text_${axis}_percent` as const
-        const value = banner[key]
-        return <label className="field" key={axis}>
-          <span>{t(label)} · {value}%</span>
-          <input type="range" min={bannerTextPosition.min} max={bannerTextPosition.max} value={value}
-            onChange={event => onChange({ [key]: event.target.valueAsNumber })} />
-        </label>
-      })}
-    </div>
       <div className="banner-layout__text-appearance">
         <div className="banner-layout__color">
           <label>
@@ -118,8 +88,8 @@ export function BannerLayoutSettings({ banner, previewHeight, busy, intervalInpu
     {showMedia && <section className="banner-layout__section">
       <h4>{t('Media settings')}</h4>
       <label className="switch-field banner-layout__media-fit">
-      <ToggleSwitch checked={banner.show_full_media} onChange={event => onChange({ show_full_media: event.target.checked })} />
-      {t('Show images and videos in full')}
+        <ToggleSwitch checked={banner.show_full_media} onChange={event => onChange({ show_full_media: event.target.checked })} />
+        {t('Show images and videos in full')}
       </label>
       <div className="banner-layout__slideshow">
       <label className="switch-field">
@@ -143,6 +113,5 @@ export function BannerLayoutSettings({ banner, previewHeight, busy, intervalInpu
       </form>}
       </div>
     </section>}
-    <button className="text-btn banner-layout__reset" type="button" onClick={onReset}>{t('Reset settings')}</button>
   </fieldset>
 }

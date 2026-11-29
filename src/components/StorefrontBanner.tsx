@@ -1,13 +1,14 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { bannerOverlayTextColor, bannerTextColor, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShare, defaultBannerTitle, type BannerDevice, type BannerDeviceSettings } from '../lib/banner'
 
-export function StorefrontBanner({ banner, device, storeName, language, children, headerRef }: {
+export function StorefrontBanner({ banner, device, storeName, language, children, headerRef, overlayControl }: {
   banner: BannerDeviceSettings
   device: BannerDevice
   storeName: string
   language: 'uk' | 'en'
   children: ReactNode
   headerRef?: Ref<HTMLElement>
+  overlayControl?: ReactNode
 }) {
   const kicker = banner[`kicker_${language}`].trim()
   const title = banner[`title_${language}`].trim()
@@ -34,6 +35,7 @@ export function StorefrontBanner({ banner, device, storeName, language, children
     '--banner-background': background ?? undefined,
     '--banner-ink': background ? bannerTextColor(background) : undefined,
     '--banner-media-fit': banner.show_full_media ? 'contain' : 'cover',
+    '--banner-media-position': banner.show_full_media ? undefined : `${banner.media_x_percent}% ${banner.media_y_percent}%`,
     '--banner-slide-start-scale': banner.show_full_media ? .96 : 1.06,
     '--banner-text-left': overlay ? `${textX}fr` : undefined,
     '--banner-text-right': overlay ? `${bannerTextPosition.max - textX}fr` : undefined,
@@ -51,6 +53,7 @@ export function StorefrontBanner({ banner, device, storeName, language, children
     {kicker && <span className="storefront-kicker">{kicker}</span>}
     <h1><span className="storefront-hero__brand">{storeName}</span><span lang={title ? undefined : 'en'}> / {title || defaultBannerTitle}</span></h1>
     {description && <p>{description}</p>}
+    {overlay && overlayControl}
   </div>
 
   return <header ref={headerRef} className="storefront-hero" style={style}
