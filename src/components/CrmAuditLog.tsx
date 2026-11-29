@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
 import { useStore } from '../context/StoreContext'
 import { useCrmPage } from '../hooks/useCrmPage'
-import { crmPageSize } from '../lib/crm'
+import { crmPageSize, downloadCsv, fetchCrmExportRows } from '../lib/crm'
 import { CrmPagination } from './CrmPagination'
 
 const areas = {
@@ -61,6 +61,7 @@ type AuditRow = {
   occurred_at: string
   actor_id: string | null
   actor_name: string | null
+  area: keyof typeof areas
   entity: string
   entity_id: string | null
   action: string
@@ -81,6 +82,8 @@ export function CrmAuditLog() {
   const [page, setPage] = useState(1)
   const [area, setArea] = useState<keyof typeof areas | ''>('')
   const [search, setSearch] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState(false)
   const filters = { p_store_id: store?.id, p_area: area || null, p_search: search.trim() }
   const { data, error, loading, retry } = useCrmPage<AuditRow>('crm_audit_log_page', filters, page, token, 0)
   const dateTime = new Intl.DateTimeFormat(i18n.resolvedLanguage === 'uk' ? 'uk-UA' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })
@@ -98,6 +101,30 @@ export function CrmAuditLog() {
     return t(value)
   }
 
+  async function exportLog() {
+    if (!store?.id || !token || exporting) return
+    setExporting(true)
+    setExportError(false)
+    try {
+      const entries = await fetchCrmExportRows<AuditRow>('crm_audit_log_page', filters, token)
+      downloadCsv('tatami.culture-activity-log.csv', [
+        [t('Date and time'), t('Activity category'), t('Action'), t('Record type'), t('Record ID'),
+          t('Administrator'), t('Administrator ID'), t('Changed fields'), t('Details')],
+        ...entries.map(entry => [
+          dateTime.format(new Date(entry.occurred_at)), t(areas[entry.area] ?? entry.area),
+          t(actions[entry.action] ?? entry.action), t(entities[entry.entity] ?? entry.entity), entry.entity_id,
+          entry.actor_name || (entry.actor_id ? entry.actor_id : t('System')), entry.actor_id,
+          entry.fields.map(field => t(fieldLabels[field] ?? field.replaceAll('_', ' '))).join(', '),
+          JSON.stringify(entry.details),
+        ]),
+      ])
+    } catch {
+      setExportError(true)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return <section className="settings-card crm-audit" aria-busy={loading}>
     <div className="customers-toolbar crm-audit__filters">
       <label className="search-field">
@@ -109,8 +136,12 @@ export function CrmAuditLog() {
         {Object.entries(areas).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
       </select>
       <button type="button" className="btn btn--ghost" disabled={loading} onClick={retry}>{t('Refresh')}</button>
+      <button type="button" className="btn btn--ghost" disabled={loading || exporting || !data?.total} onClick={() => void exportLog()}>
+        {t(exporting ? 'Exporting…' : 'Export CSV')}
+      </button>
     </div>
     {error && <p className="error" role="alert">{t('Could not load the activity log.')}</p>}
+    {exportError && <p className="error" role="alert">{t('Could not export the activity log.')}</p>}
     {loading && !data && <p className="muted" role="status">{t('Loading…')}</p>}
     {data?.rows.length === 0 && <p className="muted">{t('No activity matches these filters.')}</p>}
     {Boolean(data?.rows.length) && <ol className="crm-audit__list">

@@ -11,7 +11,7 @@ export function fetchCrmPage<T>(endpoint: CrmPageEndpoint, body: string, token: 
 
 // Exports are the only list action that reads every matching page.
 export async function fetchCrmExportRows<T>(endpoint: CrmPageEndpoint, filters: object, token: string) {
-  const size = 200
+  const size = endpoint === 'crm_audit_log_page' ? 100 : 200
   const rows: T[] = []
   for (let page = 1; ; page++) {
     const result = await fetchCrmPage<T>(endpoint, JSON.stringify({ ...filters, p_page: page, p_page_size: size }), token)
