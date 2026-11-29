@@ -11,7 +11,7 @@ export const bannerTextPosition = { min: 0, max: 100, default: 50 }
 export const bannerSlideInterval = { min: 2, max: 60, default: 5 }
 export type BannerDevice = 'desktop' | 'mobile'
 export type BannerContentMode = 'text' | 'both' | 'media'
-export type BannerLayout = {
+type LegacyBannerLayout = {
   custom_size_enabled: boolean
   desktop_width_percent: number | null
   desktop_height_px: number | null
@@ -40,7 +40,51 @@ export type BannerLayout = {
   slide_interval_seconds: number
 }
 
-export type Banner = Partial<BannerLayout> & {
+type BannerCopy = Record<`${'kicker' | 'title' | 'description'}_${'uk' | 'en'}`, string>
+
+export type BannerDeviceSettings = BannerCopy & {
+  enabled: boolean
+  images: BannerImage[]
+  content_mode: BannerContentMode
+  width_percent: number | null
+  height_px: number | null
+  text_percent: number | null
+  text_overlay: boolean
+  text_x_percent: number
+  text_y_percent: number
+  background_color: string | null
+  text_overlay_background_color: string | null
+  text_overlay_background_transparency: number
+  text_overlay_color: string | null
+  text_overlay_outline_color: string | null
+  text_overlay_outline_width: number
+  text_overlay_shadow_blur: number
+  show_full_media: boolean
+  autoplay_slides: boolean
+  slide_interval_seconds: number
+}
+
+export const defaultBannerAdvancedSettings: Omit<BannerDeviceSettings, keyof BannerCopy | 'enabled' | 'images'> = {
+  content_mode: 'both',
+  width_percent: null,
+  height_px: null,
+  text_percent: null,
+  text_overlay: false,
+  text_x_percent: bannerTextPosition.default,
+  text_y_percent: bannerTextPosition.default,
+  background_color: null,
+  text_overlay_background_color: null,
+  text_overlay_background_transparency: bannerTextOverlayBackground.transparency,
+  text_overlay_color: null,
+  text_overlay_outline_color: null,
+  text_overlay_outline_width: 0,
+  text_overlay_shadow_blur: 0,
+  show_full_media: false,
+  autoplay_slides: true,
+  slide_interval_seconds: bannerSlideInterval.default,
+}
+
+export type Banner = Partial<LegacyBannerLayout> & Partial<BannerCopy> & {
   store_id: string
   enabled: boolean
   content_mode?: BannerContentMode | null
@@ -50,27 +94,53 @@ export type Banner = Partial<BannerLayout> & {
   image_url: string
   image_path: string
   images?: BannerImage[]
-  kicker_uk: string
-  kicker_en: string
-  title_uk: string
-  title_en: string
-  description_uk: string
-  description_en: string
+  desktop_settings?: BannerDeviceSettings | null
+  mobile_settings?: BannerDeviceSettings | null
+  settings_revision?: number
 }
 
 export function bannerDeviceForWidth(width: number): BannerDevice {
   return width <= 700 ? 'mobile' : 'desktop'
 }
 
-export function bannerContentMode(banner: Banner | null | undefined, device: BannerDevice): BannerContentMode {
-  if (!banner?.custom_size_enabled) return 'both'
-  const showText = banner?.[`show_${device}_text`] ?? banner?.show_text ?? true
-  return banner?.[`${device}_content_mode`] ?? banner?.content_mode ?? (showText ? 'both' : 'media')
-}
+export function bannerSettingsForDevice(banner: Banner | null | undefined, device: BannerDevice): BannerDeviceSettings {
+  const settings = banner?.[`${device}_settings`]
+  if (settings) return settings
 
-export function bannerTextBackgroundTransparency(banner: Banner | null | undefined): number {
-  if (banner?.text_overlay_background_enabled === false) return 100
-  return banner?.text_overlay_background_transparency ?? bannerTextOverlayBackground.transparency
+  const defaults = defaultBannerAdvancedSettings
+  const images = banner?.images?.filter(image => typeof image?.url === 'string' && image.url) ?? []
+  return {
+    enabled: banner?.enabled !== false,
+    images: images.length ? images : banner?.image_url ? [{ url: banner.image_url, path: banner.image_path }] : [],
+    kicker_uk: banner?.kicker_uk ?? '',
+    kicker_en: banner?.kicker_en ?? '',
+    title_uk: banner?.title_uk ?? '',
+    title_en: banner?.title_en ?? '',
+    description_uk: banner?.description_uk ?? '',
+    description_en: banner?.description_en ?? '',
+    ...defaults,
+    ...(banner?.custom_size_enabled && {
+      content_mode: banner[`${device}_content_mode`] ?? banner.content_mode
+        ?? ((banner[`show_${device}_text`] ?? banner.show_text) === false ? 'media' : defaults.content_mode),
+      width_percent: banner[`${device}_width_percent`] ?? defaults.width_percent,
+      height_px: banner[`${device}_height_px`] ?? defaults.height_px,
+      text_percent: banner[`${device}_text_percent`] ?? defaults.text_percent,
+      text_overlay: banner[`${device}_text_overlay`] ?? defaults.text_overlay,
+      text_x_percent: banner[`${device}_text_x_percent`] ?? defaults.text_x_percent,
+      text_y_percent: banner[`${device}_text_y_percent`] ?? defaults.text_y_percent,
+      background_color: banner.background_color ?? defaults.background_color,
+      text_overlay_background_color: banner.text_overlay_background_color ?? defaults.text_overlay_background_color,
+      text_overlay_background_transparency: banner.text_overlay_background_enabled === false
+        ? 100 : banner.text_overlay_background_transparency ?? defaults.text_overlay_background_transparency,
+      text_overlay_color: banner.text_overlay_color ?? defaults.text_overlay_color,
+      text_overlay_outline_color: banner.text_overlay_outline_color ?? defaults.text_overlay_outline_color,
+      text_overlay_outline_width: banner.text_overlay_outline_width ?? defaults.text_overlay_outline_width,
+      text_overlay_shadow_blur: banner.text_overlay_shadow_blur ?? defaults.text_overlay_shadow_blur,
+      show_full_media: banner.show_full_media !== false,
+      autoplay_slides: banner.autoplay_slides ?? defaults.autoplay_slides,
+      slide_interval_seconds: banner.slide_interval_seconds ?? defaults.slide_interval_seconds,
+    }),
+  }
 }
 
 export function bannerTextColor(background: string) {
@@ -82,14 +152,8 @@ export function bannerTextColor(background: string) {
   return luminance > .179 ? '#000000' : '#ffffff'
 }
 
-export function bannerOverlayTextColor(banner: Banner | null | undefined): string {
-  if (banner?.text_overlay_color) return banner.text_overlay_color
-  if (bannerTextBackgroundTransparency(banner) > 50) return '#ffffff'
-  return bannerTextColor(banner?.text_overlay_background_color ?? bannerTextOverlayBackground.color)
-}
-
-export function bannerImages(banner?: Banner | null): BannerImage[] {
-  const images = banner?.images?.filter(image => typeof image?.url === 'string' && image.url) ?? []
-  if (images.length) return images
-  return banner?.image_url ? [{ url: banner.image_url, path: banner.image_path }] : []
+export function bannerOverlayTextColor(banner: BannerDeviceSettings): string {
+  if (banner.text_overlay_color) return banner.text_overlay_color
+  if (banner.text_overlay_background_transparency > 50) return '#ffffff'
+  return bannerTextColor(banner.text_overlay_background_color ?? bannerTextOverlayBackground.color)
 }

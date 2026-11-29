@@ -6,7 +6,7 @@ import { useOutletContext } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { CatalogNavigation } from '../components/StoreLayout'
 import { supabaseConfigured, supabaseRequest } from '../lib/supabase'
-import { bannerContentMode, bannerDeviceForWidth, bannerIcon, bannerImages, bannerSlideInterval, type Banner, type BannerImage } from '../lib/banner'
+import { bannerDeviceForWidth, bannerIcon, bannerSettingsForDevice, type Banner, type BannerImage } from '../lib/banner'
 import { BannerCarousel } from '../components/BannerCarousel'
 import { StorefrontBanner } from '../components/StorefrontBanner'
 import { categoryGroups, categoryLabel } from '../lib/categories'
@@ -62,12 +62,11 @@ export function CatalogPage() {
   }, [])
 
   const loadingBanner = supabaseConfigured && banner === undefined
-  const showBanner = !loadingBanner && banner?.enabled !== false
-  const contentMode = bannerContentMode(banner, bannerDevice)
+  const bannerSettings = bannerSettingsForDevice(banner, bannerDevice)
+  const showBanner = !loadingBanner && bannerSettings.enabled
+  const contentMode = bannerSettings.content_mode
   const showMedia = showBanner && contentMode !== 'text'
-  const autoplay = !banner?.custom_size_enabled || banner.autoplay_slides !== false
-  const intervalSeconds = (banner?.custom_size_enabled ? banner.slide_interval_seconds : undefined) ?? bannerSlideInterval.default
-  const configuredImages = bannerImages(banner)
+  const configuredImages = bannerSettings.images
   const images: BannerImage[] = configuredImages.length ? configuredImages : (catalog.metadata?.bannerProducts ?? [])
     .map(product => ({ url: product.url, path: '', productId: product.id, productName: productName(product, language) }))
   const waitingForFallback = showMedia && !configuredImages.length && catalog.loadingMetadata
@@ -139,10 +138,10 @@ export function CatalogPage() {
     <>
       {loading && <LoadingIndicator label={t('Opening store…')} />}
       <section className="storefront" hidden={loading}>
-        {showBanner && <StorefrontBanner banner={banner} contentMode={contentMode} device={bannerDevice} storeName={store.name} language={language}>
+        {showBanner && <StorefrontBanner banner={bannerSettings} device={bannerDevice} storeName={store.name} language={language}>
           {showMedia && (images.length > 1 || (images.length === 1 && !imageUnavailable)) && (
             <BannerCarousel key={JSON.stringify(images.map(image => image.url))} images={images} imageRef={heroImage} ready={!loading}
-              hideFirstImage={imageUnavailable} autoplay={autoplay} intervalSeconds={intervalSeconds} />
+              hideFirstImage={imageUnavailable} autoplay={bannerSettings.autoplay_slides} intervalSeconds={bannerSettings.slide_interval_seconds} />
           )}
           {showMedia && images.length === 0 && !imageUnavailable && (
             <div className="storefront-hero__image storefront-hero__image--site-icon">
