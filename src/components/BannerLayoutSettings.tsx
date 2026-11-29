@@ -1,22 +1,15 @@
-import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import { bannerOverlayTextColor, bannerSizeLimits, bannerSlideInterval, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShadow, bannerTextShare, type BannerDevice, type BannerDeviceSettings } from '../lib/banner'
+import { bannerOverlayTextColor, bannerSizeLimits, bannerSlideInterval, bannerTextOutline, bannerTextOverlayBackground, bannerTextPosition, bannerTextShadow, bannerTextShare, type BannerDeviceSettings } from '../lib/banner'
 import { ToggleSwitch } from './ToggleSwitch'
 
 const { minWidth, maxWidth, minHeight, maxHeight } = bannerSizeLimits
-const contentOptions = [
-  { mode: 'text', label: 'Text only' },
-  { mode: 'both', label: 'Text and media' },
-  { mode: 'media', label: 'Media only' },
-] as const
 const textPositionOptions = [
   { axis: 'x', label: 'Horizontal text position' },
   { axis: 'y', label: 'Vertical text position' },
 ] as const
 
-export function BannerLayoutSettings({ banner, device, previewHeight, busy, intervalInput, onIntervalInputChange, onReset, onChange }: {
+export function BannerLayoutSettings({ banner, previewHeight, busy, intervalInput, onIntervalInputChange, onReset, onChange }: {
   banner: BannerDeviceSettings
-  device: BannerDevice
   previewHeight: number
   busy: boolean
   intervalInput: string | null
@@ -25,7 +18,6 @@ export function BannerLayoutSettings({ banner, device, previewHeight, busy, inte
   onChange: (layout: Partial<BannerDeviceSettings>) => void
 }) {
   const { t } = useTranslation()
-  const contentSwitchId = useId()
   const width = banner.width_percent ?? 100
   const height = banner.height_px ?? previewHeight
   const textShare = banner.text_percent ?? bannerTextShare.default
@@ -40,18 +32,9 @@ export function BannerLayoutSettings({ banner, device, previewHeight, busy, inte
   const autoplay = banner.autoplay_slides
 
   return <fieldset className="banner-layout" disabled={busy}>
-    <div className="banner-layout__appearance">
-      <fieldset className="banner-layout__content" data-device={device}>
-        <legend>{t(device === 'desktop' ? 'Desktop banner content' : 'Mobile banner content')}</legend>
-        <div className="banner-layout__segments" data-mode={contentMode}>
-          {contentOptions.map(option => <label key={option.mode}>
-            <input type="radio" className="sr-only" name={contentSwitchId} value={option.mode}
-              checked={contentMode === option.mode}
-              onChange={() => onChange({ content_mode: option.mode })} />
-            <span>{t(option.label)}</span>
-          </label>)}
-        </div>
-      </fieldset>
+    <section className="banner-layout__section">
+      <h4>{t('Banner layout')}</h4>
+      <div className="banner-layout__appearance">
       <div className="banner-layout__color">
         <label>
           {t('Banner background')}
@@ -80,7 +63,10 @@ export function BannerLayoutSettings({ banner, device, previewHeight, busy, inte
       <ToggleSwitch checked={textOverlay} onChange={event => onChange({ text_overlay: event.target.checked })} />
       {t('Text over media')}
     </label>}
-    {textOverlay && <div className="banner-layout__sizes">
+    </section>
+    {textOverlay && <section className="banner-layout__section">
+      <h4>{t('Text over media')}</h4>
+      <div className="banner-layout__sizes">
       {textPositionOptions.map(({ axis, label }) => {
         const key = `text_${axis}_percent` as const
         const value = banner[key]
@@ -90,8 +76,7 @@ export function BannerLayoutSettings({ banner, device, previewHeight, busy, inte
             onChange={event => onChange({ [key]: event.target.valueAsNumber })} />
         </label>
       })}
-    </div>}
-    {textOverlay && <>
+    </div>
       <div className="banner-layout__text-appearance">
         <div className="banner-layout__color">
           <label>
@@ -129,12 +114,14 @@ export function BannerLayoutSettings({ banner, device, previewHeight, busy, inte
             onChange={event => onChange({ text_overlay_shadow_blur: event.target.valueAsNumber })} />
         </label>
       </div>
-    </>}
-    {showMedia && <label className="switch-field banner-layout__media-fit">
+    </section>}
+    {showMedia && <section className="banner-layout__section">
+      <h4>{t('Media settings')}</h4>
+      <label className="switch-field banner-layout__media-fit">
       <ToggleSwitch checked={banner.show_full_media} onChange={event => onChange({ show_full_media: event.target.checked })} />
       {t('Show images and videos in full')}
-    </label>}
-    {showMedia && <div className="banner-layout__slideshow">
+      </label>
+      <div className="banner-layout__slideshow">
       <label className="switch-field">
         <ToggleSwitch checked={autoplay} onChange={event => {
           onIntervalInputChange(null)
@@ -154,7 +141,8 @@ export function BannerLayoutSettings({ banner, device, previewHeight, busy, inte
             }} />
         </label>
       </form>}
-    </div>}
+      </div>
+    </section>}
     <button className="text-btn banner-layout__reset" type="button" onClick={onReset}>{t('Reset settings')}</button>
   </fieldset>
 }

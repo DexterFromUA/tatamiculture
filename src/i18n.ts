@@ -44,6 +44,8 @@ const uk = {
   'Image display time (seconds)': 'Час показу зображення, с',
   'Image display time must be a whole number from {{min}} to {{max}} seconds.': 'Вкажіть час показу в цілих секундах від {{min}} до {{max}}.',
   'Advanced banner settings': 'Розширені налаштування банера',
+  'Banner layout': 'Розташування банера',
+  'Media settings': 'Налаштування медіа',
   'Banner device': 'Пристрій для налаштування банера',
   'Banner settings changed in another session. Reopen settings and try again.': 'Налаштування банера змінено в іншій сесії. Відкрийте налаштування знову та повторіть спробу.',
   Desktop: 'Компʼютер',

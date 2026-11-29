@@ -10,6 +10,11 @@ import { LocalImagePreview } from './LocalImagePreview'
 import { useStorefrontSettingsSave } from './StorefrontSettingsSave'
 import { ToggleSwitch } from './ToggleSwitch'
 
+const contentOptions = [
+  { mode: 'text', label: 'Text only' },
+  { mode: 'both', label: 'Text and media' },
+  { mode: 'media', label: 'Media only' },
+] as const
 const devices = ['desktop', 'mobile'] as const
 const textFields = [
   { key: 'kicker', label: 'Banner eyebrow', maxLength: 80 },
@@ -51,6 +56,7 @@ export function BannerSettings() {
   const headingId = useId()
   const imageHintId = useId()
   const deviceSwitchId = useId()
+  const contentSwitchId = useId()
   const advancedId = useId()
   const [device, setDevice] = useState(() => bannerDeviceForWidth(document.documentElement.clientWidth))
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -184,6 +190,17 @@ export function BannerSettings() {
       {banner.enabled && <>
         <BannerPreview key={device} banner={banner} device={device} storeId={store.id} storeName={store.name}
           files={draft.files} busy={busy} onHeightChange={setPreviewHeight} onChange={updateSettings} />
+        <fieldset className="banner-layout__content banner-settings__content" data-device={device} disabled={busy}>
+          <legend>{t(device === 'desktop' ? 'Desktop banner content' : 'Mobile banner content')}</legend>
+          <div className="banner-layout__segments" data-mode={banner.content_mode}>
+            {contentOptions.map(option => <label key={option.mode}>
+              <input type="radio" className="sr-only" name={contentSwitchId} value={option.mode}
+                checked={banner.content_mode === option.mode}
+                onChange={() => updateSettings({ content_mode: option.mode })} />
+              <span>{t(option.label)}</span>
+            </label>)}
+          </div>
+        </fieldset>
         <div className="banner-settings__image">
           <label className="product-photo-upload">
             <input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" disabled={busy}
@@ -237,7 +254,7 @@ export function BannerSettings() {
           </svg>
         </button>
         <div id={advancedId} hidden={!advancedOpen}>
-          {advancedOpen && <BannerLayoutSettings banner={banner} device={device} previewHeight={previewHeight}
+          {advancedOpen && <BannerLayoutSettings banner={banner} previewHeight={previewHeight}
             busy={busy} intervalInput={draft.intervalInput}
             onIntervalInputChange={intervalInput => updateDraft(current => ({ ...current, intervalInput }))}
             onReset={() => {
