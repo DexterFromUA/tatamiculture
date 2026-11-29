@@ -19,7 +19,7 @@ import { CrmPagination } from '../components/CrmPagination'
 import { categoryGroups, categoryLabel, categoryPaths } from '../lib/categories'
 import { costInputAmount, parseUnitCost, saveCatalogCosts, type CatalogCost, type CatalogExchangeRate, type CostCurrency } from '../lib/catalogCosts'
 import { formatPrice } from '../lib/format'
-import { getCatalogImportSettings } from '../lib/catalogImportSettings'
+import { defaultCatalogImportSettings, getCatalogImportSettings, type CatalogImportSettings } from '../lib/catalogImportSettings'
 import { downloadMantoPhotos, getMantoDraftPricing, getMantoSourceLinks, readMantoProduct, refreshCatalogueMantoStock, refreshMantoStock, saveMantoSnapshot, type MantoSource, type MantoSourceLink } from '../lib/mantoImport'
 import { mantoProductLink } from '../../supabase/functions/crm-import-manto/product'
 import { getSizeGuideImageUrls, maxSizeGuideImages, productName } from '../lib/productText'
@@ -112,8 +112,14 @@ type Draft = {
 
 const defaultLowStockThreshold = 3
 const totalStock = (variant: Variant) => variant.stock_quantity + (variant.variant_supplier_stock?.quantity ?? 0)
-const blankVariant = (): DraftVariant => ({ key: crypto.randomUUID(), name: 'M', sku: '', compare_at_price: null, stock_quantity: '0', supplier_stock_quantity: '', low_stock_threshold: String(defaultLowStockThreshold), is_preorder: false, allow_out_of_stock: false, unitCost: '', currency: 'UAH', unitCostEdited: false, discountPercent: '', stackCustomerDiscount: false })
-const blankDraft = (): Draft => ({ key: crypto.randomUUID(), imageOrder: [], sizeGuide: { uk: '', en: '' }, sizeGuideImages: [], composition: { uk: '', en: '' }, careInstructions: { uk: '', en: '' }, names: { uk: '', en: '' }, descriptions: { uk: '', en: '' }, price: '0', discountPercent: '', stackCustomerDiscount: false, defaultCost: '', defaultCostCurrency: 'UAH', defaultCostEdited: false, weightGrams: '', categoryIds: [], isActive: true, isNew: false, images: [], newImageFiles: [], removedImageIds: [], variants: [blankVariant()] })
+type VariantDefaults = Pick<CatalogImportSettings, 'default_allow_out_of_stock' | 'default_is_preorder'>
+const blankVariant = (defaults: VariantDefaults): DraftVariant => ({
+  key: crypto.randomUUID(), name: 'M', sku: '', compare_at_price: null, stock_quantity: '0', supplier_stock_quantity: '',
+  low_stock_threshold: String(defaultLowStockThreshold), is_preorder: defaults.default_is_preorder,
+  allow_out_of_stock: defaults.default_allow_out_of_stock, unitCost: '', currency: 'UAH', unitCostEdited: false,
+  discountPercent: '', stackCustomerDiscount: false,
+})
+const blankDraft = (defaults: VariantDefaults): Draft => ({ key: crypto.randomUUID(), imageOrder: [], sizeGuide: { uk: '', en: '' }, sizeGuideImages: [], composition: { uk: '', en: '' }, careInstructions: { uk: '', en: '' }, names: { uk: '', en: '' }, descriptions: { uk: '', en: '' }, price: '0', discountPercent: '', stackCustomerDiscount: false, defaultCost: '', defaultCostCurrency: 'UAH', defaultCostEdited: false, weightGrams: '', categoryIds: [], isActive: true, isNew: false, images: [], newImageFiles: [], removedImageIds: [], variants: [blankVariant(defaults)] })
 
 function validDiscountPercent(value: string) {
   if (!value.trim()) return true
@@ -209,6 +215,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
   const storeId = store?.id
   const [member, setMember] = useState<boolean | null>(null)
   const [rates, setRates] = useState<CatalogExchangeRate[]>([])
+  const [variantDefaults, setVariantDefaults] = useState<VariantDefaults>(defaultCatalogImportSettings)
   const [categories, setCategories] = useState<CatalogCategory[]>([])
   const [categoryCounts, setCategoryCounts] = useState<Record<string, number> | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -416,6 +423,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
       getCatalogImportSettings(storeId, token, signal),
     ])
     signal.throwIfAborted()
+    setVariantDefaults(settings)
     const pricing = getMantoDraftPricing(source.snapshot, store.currency, rates, settings)
     const costCurrency = source.snapshot.currency ?? 'UAH'
     const newImageFiles = product.imageUrls.flatMap(url => {
@@ -428,7 +436,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
       [category.name_en, category.name].some(name => name?.trim().toLowerCase() === sourceCategory)) : []
     const category = matching.length === 1 ? matching[0] : undefined
     loadDraft({
-      ...blankDraft(),
+      ...blankDraft(settings),
       names: { uk: '', en: product.name },
       descriptions: { uk: '', en: product.description },
       composition: { uk: '', en: product.composition },
@@ -446,7 +454,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
       variants: source.snapshot.variants.map(item => {
         const unitCost = pricing.variantCosts.get(item.key) ?? ''
         return {
-          ...blankVariant(), name: item.name, sku: item.sku, manto_variant_key: item.key,
+          ...blankVariant(settings), name: item.name, sku: item.sku, manto_variant_key: item.key,
           supplier_stock_quantity: item.quantity == null ? '' : String(item.quantity),
           unitCost, unitCostEdited: unitCost !== '', currency: unitCost || pricing.defaultCost ? costCurrency : 'UAH',
         }
@@ -536,14 +544,15 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     void hasStoreMembership(storeId, userId, token, abort.signal).then(async allowed => {
       if (abort.signal.aborted) return
       if (!allowed) { setMember(false); return }
-      const [nextCategories, nextRates] = await Promise.all([
+      const [nextCategories, nextRates, settings] = await Promise.all([
         fetchAll<CatalogCategory>(`/rest/v1/categories?store_id=eq.${storeId}&select=*&order=position.asc,id.asc`, token, abort.signal),
         supabaseRequest<CatalogExchangeRate[]>('/rest/v1/catalog_exchange_rates?select=currency,uah_rate,rate_date', {
           token, signal: abort.signal, cache: 'no-store',
         }).catch(() => []),
+        getCatalogImportSettings(storeId, token, abort.signal).catch(() => defaultCatalogImportSettings),
       ])
       if (abort.signal.aborted) return
-      setCategories(nextCategories); setRates(nextRates); setMember(true)
+      setCategories(nextCategories); setRates(nextRates); setVariantDefaults(settings); setMember(true)
     }).catch(cause => { if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load catalogue') })
     return () => abort.abort()
   }, [storeId, token, userId])
@@ -1070,7 +1079,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
             <button type="button" className="btn btn--ghost" title={t('Refresh Manto stock for the whole catalogue')}
               disabled={!token || saving || categoryBusy || refreshingMantoStock} aria-busy={refreshingMantoStock}
               onClick={() => void refreshAllMantoStock()}>{t(refreshingMantoStock ? 'Updating…' : 'Refresh stock')}</button>
-            <button ref={addProductButton} type="button" className="btn" onClick={event => beginDraft(blankDraft(), event.currentTarget)}>{t('Add product')}</button>
+            <button ref={addProductButton} type="button" className="btn" onClick={event => beginDraft(blankDraft(variantDefaults), event.currentTarget)}>{t('Add product')}</button>
           </>}
         </div>}
       </header>
@@ -1369,7 +1378,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
             </label>
           </div>
           </section>
-          <div className="variant-editor product-workspace__section"><div className="product-editor__head"><div className="product-workspace__section-heading"><span>06</span><h3>{t('Sizes and stock')}</h3></div><button type="button" className="text-btn" onClick={() => setDraft({ ...draft, variants: [...draft.variants, blankVariant()] })}>{t('Add size')}</button></div>
+          <div className="variant-editor product-workspace__section"><div className="product-editor__head"><div className="product-workspace__section-heading"><span>06</span><h3>{t('Sizes and stock')}</h3></div><button type="button" className="text-btn" onClick={() => setDraft({ ...draft, variants: [...draft.variants, blankVariant(variantDefaults)] })}>{t('Add size')}</button></div>
             {draft.variants.map((variant, index) => <div className="variant-editor__row" key={variant.key}>
                 <div className="variant-editor__fields">
                   <label className="variant-field"><span>{t('Size')}</span><input value={variant.name} onChange={event => updateVariant(index, 'name', event.target.value)} /></label>

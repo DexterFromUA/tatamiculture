@@ -1676,6 +1676,9 @@ textarea {
 .settings-workspace__heading h2 { margin: 0; font-size: 1.4rem; }
 .settings-workspace__heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .settings-workspace__heading-actions .success { margin: 0; }
+.catalog-settings__group { min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
+.catalog-settings__group legend { padding: 0; font-weight: 600; }
+.catalog-settings__group .field { margin: 8px 0 0; }
 .crm-save-bar {
   position: fixed; z-index: 24; inset: auto 12px max(12px, env(safe-area-inset-bottom)) 12px;
   max-width: 540px; margin-inline: auto; display: flex; align-items: center; justify-content: space-between;

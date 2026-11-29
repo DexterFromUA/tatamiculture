@@ -68,7 +68,8 @@ async function fetchLocalManto(url: URL, signal: AbortSignal) {
 }
 
 export function getMantoDraftPricing(
-  { variants, currency }: MantoSnapshot, storeCurrency: string, rates: CatalogExchangeRate[], settings: CatalogImportSettings,
+  { variants, currency }: MantoSnapshot, storeCurrency: string, rates: CatalogExchangeRate[],
+  settings: Pick<CatalogImportSettings, 'auto_fill_cost' | 'cost_discount_percent'>,
 ) {
   const firstPrice = variants[0]?.priceMinor
   const sharedPrice = firstPrice != null && variants.every(variant => variant.priceMinor === firstPrice) ? firstPrice : null

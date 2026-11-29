@@ -31,7 +31,7 @@ const entities: Record<string, string> = {
   order_cancellation_refunds: 'Refund', products: 'Product', product_variants: 'Variant',
   categories: 'Category', product_categories: 'Product categories', product_images: 'Product photo',
   product_costs: 'Product cost', variant_costs: 'Variant cost', stock_movements: 'Stock adjustment',
-  catalog_import_settings: 'Cost on import',
+  catalog_import_settings: 'Catalogue settings',
   crm_customers: 'Customer', crm_customer_keys: 'Customer account', customer_discounts: 'Personal discount',
   store_members: 'Administrator access', store_payment_methods: 'Payment methods',
   delivery_settings: 'Nova Poshta settings', shop_settings: 'Store settings',
