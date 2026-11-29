@@ -58,6 +58,7 @@ function priceInMinorUnits(value: unknown) {
 
 type HtmlNode = {
   text: string
+  structuredText: string
   getAttribute(name: string): string | undefined
   querySelector(selector: string): HtmlNode | null
   querySelectorAll(selector: string): HtmlNode[]
@@ -74,7 +75,9 @@ export function parseMantoProduct(html: string, id: string, url: string, checked
   const meta = (property: string) => doc.querySelector(`meta[property="${property}"]`)?.getAttribute('content')
   const name = cleanText(meta('og:title') || doc.querySelector('h1')?.text, 200)
   if (!name) return null
-  const descriptionLines = cleanText(meta('og:description'), 12000).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const visibleDescription = doc.querySelector('.product_name__block.--description')?.structuredText
+  const descriptionText = cleanText(visibleDescription, 12000) || cleanText(meta('og:description'), 12000)
+  const descriptionLines = descriptionText.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   const isComposition = (line: string) => /^\d+(?:[.,]\d+)?\s*%\s*\p{L}/u.test(line)
   const composition = descriptionLines.filter(isComposition).join('\n')
   const description = descriptionLines.filter(line => !isComposition(line)).join('\n')
