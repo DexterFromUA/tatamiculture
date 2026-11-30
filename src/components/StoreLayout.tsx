@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
 import { useStore } from '../context/StoreContext'
@@ -15,7 +15,7 @@ import { useStorefrontLanguage } from '../hooks/useStorefrontLanguage'
 import type { LanguageChoice } from '../lib/storefrontLanguage'
 import { LoadingIndicator } from './LoadingIndicator'
 import { useStorefrontCatalog } from '../hooks/useStorefrontCatalog'
-import type { CatalogFilters } from '../lib/storefrontCatalog'
+import { catalogCategoryRoute, catalogFilterLocation, readCatalogFilters, type CatalogFilters } from '../lib/storefrontCatalog'
 import { isStandalone, pwaLayoutPreview } from '../lib/pwa'
 import { PwaInstallOffer } from './PwaInstallOffer'
 import { PushNotificationsPrompt } from './PushNotificationsPrompt'
@@ -31,7 +31,9 @@ const tabIcons = {
 export type CatalogNavigation = {
   languages: LanguageChoice[]
   filters: CatalogFilters
-  setFilters: Dispatch<SetStateAction<CatalogFilters>>
+  catalogHref: string
+  filterLocation: (patch: Partial<CatalogFilters>) => ReturnType<typeof catalogFilterLocation>
+  updateFilters: (patch: Partial<CatalogFilters>, replace?: boolean) => void
   rememberProduct: (card: HTMLAnchorElement) => void
   restoreScroll: (grid: HTMLDivElement) => void
   catalog: ReturnType<typeof useStorefrontCatalog>
@@ -42,14 +44,20 @@ export function StoreLayout() {
   const { count } = useCart()
   const { isAuthenticated, token, user, initializing, restoreFailed } = useAuth()
   const { t } = useTranslation()
-  const { pathname, key } = useLocation()
-  const isHome = pathname === '/'
+  const { pathname, search, hash, key } = useLocation()
+  const navigate = useNavigate()
+  const isHome = pathname === '/' || catalogCategoryRoute.test(pathname)
+  const currentHref = `${pathname}${search}${hash}`
+  const [lastCatalogHref, setLastCatalogHref] = useState('/')
+  const catalogHref = isHome ? currentHref : lastCatalogHref
   const homeScrollPosition = useRef<number | null>(null)
   const catalogReady = useRef(false)
   const lastProduct = useRef<{ pathname: string; top: number } | null>(null)
-  const [filters, setFilters] = useState<CatalogFilters>({
-    category: '', subcategory: '', search: '', size: '', sort: 'recently-updated', inStock: false,
-  })
+  const filters = readCatalogFilters(pathname, search)
+  const filterLocation = (patch: Partial<CatalogFilters>) => catalogFilterLocation({ ...filters, ...patch }, search, hash)
+  const updateFilters = (patch: Partial<CatalogFilters>, replace = false) => {
+    void navigate(filterLocation(patch), { replace, preventScrollReset: true })
+  }
   const [scrollState, setScrollState] = useState({ headerVisible: true, showTopButton: false })
   const [standalone, setStandalone] = useState(() => isStandalone() || pwaLayoutPreview)
   const storeId = store?.id
@@ -80,6 +88,10 @@ export function StoreLayout() {
     window.history.scrollRestoration = 'manual'
     return () => { window.history.scrollRestoration = previousRestoration }
   }, [])
+
+  useEffect(() => {
+    if (isHome) setLastCatalogHref(currentHref)
+  }, [isHome, currentHref])
 
   useLayoutEffect(() => {
     if (isHome) return
@@ -159,12 +171,8 @@ export function StoreLayout() {
     && crmAccess.storeId === storeId && crmAccess.userId === userId && crmAccess.token === token
 
   useEffect(() => {
-    if (!store) return
-    document.title = store.name
-    return () => {
-      document.title = 'tatami.culture'
-    }
-  }, [store])
+    if (store && !isHome && !pathname.startsWith('/product/')) document.title = store.name
+  }, [store, isHome, pathname])
 
   if (opening) {
     return <LoadingIndicator label={t('Opening store…')} />
@@ -188,7 +196,7 @@ export function StoreLayout() {
   }
 
   const tabs: { to: string; icon: keyof typeof tabIcons; label: string; active?: boolean }[] = [
-    { to: '/', icon: 'shop', label: t('Shop'), active: pathname.startsWith('/product/') },
+    { to: catalogHref, icon: 'shop', label: t('Shop'), active: pathname.startsWith('/product/') },
     { to: '/cart', icon: 'cart', label: t('Cart'), active: pathname === '/checkout' },
   ]
   if (canOpenCrm) tabs.push({ to: '/admin', icon: 'crm', label: 'CRM' })
@@ -206,7 +214,7 @@ export function StoreLayout() {
         </NavLink>
         <nav className="nav">
           {!standalone && <>
-          <NavLink to="/" end>
+          <NavLink to={catalogHref} end>
             {t('Shop')}
           </NavLink>
           <NavLink to="/cart">{t('Cart')}{count > 0 ? ` (${count})` : ''}</NavLink>
@@ -224,7 +232,7 @@ export function StoreLayout() {
         </nav>
       </header>
       <main className="main">
-        <Outlet context={{ languages: choices, filters, setFilters, rememberProduct, restoreScroll, catalog } satisfies CatalogNavigation} />
+        <Outlet context={{ languages: choices, filters, catalogHref, filterLocation, updateFilters, rememberProduct, restoreScroll, catalog } satisfies CatalogNavigation} />
       </main>
       {isHome && scrollState.showTopButton && <button type="button" className="back-to-top" aria-label={t('Back to top')} title={t('Back to top')}
         onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>

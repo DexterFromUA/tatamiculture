@@ -2,7 +2,7 @@ import { ProductCard } from '../components/ProductCard'
 import { LoadingIndicator } from '../components/LoadingIndicator'
 import { useStore } from '../context/StoreContext'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useOutletContext } from 'react-router-dom'
+import { Link, useOutletContext } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { CatalogNavigation } from '../components/StoreLayout'
 import { supabaseConfigured, supabaseRequest } from '../lib/supabase'
@@ -11,7 +11,7 @@ import { BannerCarousel } from '../components/BannerCarousel'
 import { StorefrontBanner } from '../components/StorefrontBanner'
 import { categoryGroups, categoryLabel } from '../lib/categories'
 import { productName } from '../lib/productText'
-import { discountedCategory, newArrivalsCategory } from '../lib/storefrontCatalog'
+import { discountedCategory, newArrivalsCategory, storefrontTitle } from '../lib/storefrontCatalog'
 import { readJson, writeJson } from '../lib/storage'
 
 const bannerTimeout = 5000
@@ -27,7 +27,7 @@ export function CatalogPage() {
   const storeId = store?.id
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage ?? 'en'
-  const { filters, setFilters, rememberProduct, restoreScroll, catalog } = useOutletContext<CatalogNavigation>()
+  const { filters, filterLocation, updateFilters, rememberProduct, restoreScroll, catalog } = useOutletContext<CatalogNavigation>()
   const { category, subcategory, search, size } = filters
   const [banner, setBanner] = useState<Banner | null | undefined>(undefined)
   const [bannerDevice, setBannerDevice] = useState(() => bannerDeviceForWidth(document.documentElement.clientWidth))
@@ -111,7 +111,6 @@ export function CatalogPage() {
     }
   }, [firstImage])
 
-  if (!store) return null
   const groups = categoryGroups(catalog.metadata?.categories ?? [], language)
   const hasNewArrivals = catalog.metadata?.hasNewArrivals ?? false
   const showingNewArrivals = category === newArrivalsCategory && hasNewArrivals
@@ -126,9 +125,13 @@ export function CatalogPage() {
   const showingAllProducts = !activeGroup && !showingNewArrivals && !showingDiscountedProducts
   const collectionName = activeCategory ? categoryLabel(activeCategory, language)
     : t(showingNewArrivals ? 'New arrivals' : showingDiscountedProducts ? 'On sale' : 'All products')
-  const selectCategory = (id: string) => {
-    setFilters(current => ({ ...current, category: id, subcategory: '' }))
-  }
+  const pageTitle = activeCategory ? collectionName : storefrontTitle
+  useEffect(() => {
+    if (store && (!category || catalog.metadata)) document.title = `${pageTitle} | ${store.name}`
+  }, [store, category, catalog.metadata, pageTitle])
+
+  if (!store) return null
+  const categoryLocation = (id: string) => filterLocation({ category: id, subcategory: '' })
   const selectCatalogView = (view: CatalogView) => {
     setCatalogView(view)
     try { writeJson(catalogViewKey, view) } catch { /* Keep the choice for this page. */ }
@@ -169,24 +172,24 @@ export function CatalogPage() {
                 </div>}
               </div>
               <div className="collection-tools">
-                <label><input type="search" aria-label={t('Search products')} placeholder={t('Search')} value={search} onChange={event => setFilters({ ...filters, search: event.target.value })} /></label>
-                <button type="button" className={`collection-stock-filter${filters.inStock ? ' active' : ''}`} aria-pressed={filters.inStock} onClick={() => setFilters({ ...filters, inStock: !filters.inStock })}>{t('In stock')}</button>
-                <label><span className="sr-only">{t('Filter by size')}</span><select value={size} onChange={event => setFilters({ ...filters, size: event.target.value })}><option value="">{t('All sizes')}</option>{sizes.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
+                <label><input type="search" aria-label={t('Search products')} placeholder={t('Search')} value={search} onChange={event => updateFilters({ search: event.target.value }, true)} /></label>
+                <button type="button" className={`collection-stock-filter${filters.inStock ? ' active' : ''}`} aria-pressed={filters.inStock} onClick={() => updateFilters({ inStock: !filters.inStock })}>{t('In stock')}</button>
+                <label><span className="sr-only">{t('Filter by size')}</span><select value={size} onChange={event => updateFilters({ size: event.target.value })}><option value="">{t('All sizes')}</option>{size && !sizes.includes(size) && <option value={size}>{size}</option>}{sizes.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
               </div>
             </div>
             <div className="collection-filters" role="group" aria-label={t('Categories')}>
-              <button type="button" className={showingAllProducts ? 'active' : ''} aria-pressed={showingAllProducts} onClick={() => selectCategory('')}>{t('All products')}</button>
-              {hasNewArrivals && <button type="button" className={showingNewArrivals ? 'active' : ''} aria-pressed={showingNewArrivals} onClick={() => selectCategory(newArrivalsCategory)}>{t('New arrivals')}</button>}
-              {hasDiscountedProducts && <button type="button" className={showingDiscountedProducts ? 'active' : ''} aria-pressed={showingDiscountedProducts} onClick={() => selectCategory(discountedCategory)}>{t('On sale')}</button>}
+              <Link to={categoryLocation('')} className={showingAllProducts ? 'active' : ''} aria-current={showingAllProducts ? 'page' : undefined}>{t('All products')}</Link>
+              {hasNewArrivals && <Link to={categoryLocation(newArrivalsCategory)} className={showingNewArrivals ? 'active' : ''} aria-current={showingNewArrivals ? 'page' : undefined}>{t('New arrivals')}</Link>}
+              {hasDiscountedProducts && <Link to={categoryLocation(discountedCategory)} className={showingDiscountedProducts ? 'active' : ''} aria-current={showingDiscountedProducts ? 'page' : undefined}>{t('On sale')}</Link>}
               {groups.map(({ parent }) => (
-                <button type="button" key={parent.id} className={category === parent.id ? 'active' : ''} aria-pressed={category === parent.id} onClick={() => selectCategory(parent.id)}>{categoryLabel(parent, language)}</button>
+                <Link key={parent.id} to={categoryLocation(parent.id)} className={category === parent.id ? 'active' : ''} aria-current={category === parent.id ? 'page' : undefined}>{categoryLabel(parent, language)}</Link>
               ))}
             </div>
             {!!activeGroup?.children.length && (
               <div className="collection-filters collection-filters--subcategories" role="group" aria-label={t('Subcategories')}>
-                <button type="button" className={!activeSubcategory ? 'active' : ''} aria-pressed={!activeSubcategory} onClick={() => setFilters({ ...filters, subcategory: '' })}>{t('All in {{category}}', { category: categoryLabel(activeGroup.parent, language) })}</button>
+                <Link to={filterLocation({ subcategory: '' })} className={!activeSubcategory ? 'active' : ''} aria-current={!activeSubcategory ? 'page' : undefined}>{t('All in {{category}}', { category: categoryLabel(activeGroup.parent, language) })}</Link>
                 {activeGroup.children.map(child => (
-                  <button type="button" key={child.id} className={subcategory === child.id ? 'active' : ''} aria-pressed={subcategory === child.id} onClick={() => setFilters({ ...filters, subcategory: child.id })}>{categoryLabel(child, language)}</button>
+                  <Link key={child.id} to={filterLocation({ subcategory: child.id })} className={subcategory === child.id ? 'active' : ''} aria-current={subcategory === child.id ? 'page' : undefined}>{categoryLabel(child, language)}</Link>
                 ))}
               </div>
             )}

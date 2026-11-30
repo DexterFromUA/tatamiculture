@@ -5,7 +5,11 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/product/*"],
+    "run_worker_first": [
+      "/", "/robots.txt", "/sitemap.xml", "/product", "/product/*", "/category", "/category/*",
+      "/admin", "/admin/*", "/account", "/orders", "/cart", "/checkout", "/login", "/register",
+      "/receipt", "/receipt/*", "/forgot-password", "/reset-password"
+    ],
     "not_found_handling": "single-page-application"
   }
 }

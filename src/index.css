@@ -360,10 +360,10 @@ textarea {
 .collection-stock-filter.active { background: var(--ink); border-color: var(--ink); color: var(--card); }
 .collection-filters { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 0 0 20px; margin-bottom: 8px; }
 .collection-filters::-webkit-scrollbar { display: none; }
-.collection-filters button { white-space: nowrap; padding: 9px 16px; border: 1px solid #cccccc; border-radius: 100px; background: transparent; color: inherit; font-size: .8rem; cursor: pointer; }
-.collection-filters button.active { background: #bd2731; border-color: #bd2731; color: white; }
+.collection-filters a { white-space: nowrap; padding: 9px 16px; border: 1px solid #cccccc; border-radius: 100px; background: transparent; color: inherit; font-size: .8rem; text-decoration: none; }
+.collection-filters a.active { background: #bd2731; border-color: #bd2731; color: white; }
 .collection-filters:has(+ .collection-filters--subcategories) { padding-bottom: 6px; }
-.collection-filters--subcategories button { padding: 7px 12px; }
+.collection-filters--subcategories a { padding: 7px 12px; }
 .storefront-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 16px; }
 @media (min-width: 701px) {
   .shell--full-width .storefront-grid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
@@ -407,8 +407,8 @@ textarea {
 .product-feed-card__heading p { margin: 0; font-size: .9rem; }
 .product-feed-card__description { margin-top: 6px; color: var(--shop-muted); font-size: .88rem; line-height: 1.5; }
 :root[data-theme="dark"] .storefront { --shop-ink: #f1f1f1; --shop-muted: #b3b3b3; }
-:root[data-theme="dark"] .collection-filters button { border-color: #666666; }
-:root[data-theme="dark"] .collection-filters button.active { border-color: #bd2731; }
+:root[data-theme="dark"] .collection-filters a { border-color: #666666; }
+:root[data-theme="dark"] .collection-filters a.active { border-color: #bd2731; }
 .storefront-hero[data-device="mobile"] {
   --banner-mobile-media-min: min(clamp(150px, calc(var(--banner-viewport, 100vw) * .48), 270px), calc(var(--banner-height, 540px) / 2));
   grid-template-columns: minmax(0, 1fr);

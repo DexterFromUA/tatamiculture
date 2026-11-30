@@ -44,6 +44,7 @@ export default function App() {
       <Route path="/" element={<StoreTree />}>
         <Route element={<StoreLayout />}>
           <Route index element={<CatalogPage />} />
+          <Route path="category/:categoryId/:subcategoryId?" element={<CatalogPage />} />
           <Route path="product/:productId" element={<ProductPage />} />
           <Route path="cart" element={<CartPage />} />
           <Route path="checkout" element={<CheckoutPage />} />

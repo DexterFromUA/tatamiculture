@@ -1,7 +1,8 @@
 import { RestockSubscription } from '../components/RestockSubscription'
+import type { CatalogNavigation } from '../components/StoreLayout'
 import { ProductCard } from '../components/ProductCard'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useOutletContext, useParams } from 'react-router-dom'
 import { useCart } from '../context/CartContext'
 import { useStore } from '../context/StoreContext'
 import { useToast } from '../context/ToastContext'
@@ -23,6 +24,7 @@ export function ProductPage() {
 
 function ProductDetails() {
   const { productId } = useParams()
+  const catalogHref = useOutletContext<CatalogNavigation | null>()?.catalogHref ?? '/'
   const { store, catalogRevision, refreshProducts } = useStore()
   const storeId = store?.id
   const { addItem, quantityFor } = useCart()
@@ -35,6 +37,11 @@ function ProductDetails() {
   const sizeGuideDialog = useRef<HTMLDialogElement>(null)
   const sizeGuideTitleId = useId()
   const { t, i18n } = useTranslation()
+  const name = product ? productName(product, i18n.resolvedLanguage) : ''
+
+  useEffect(() => {
+    if (store && name) document.title = `${name} | ${store.name}`
+  }, [store, name])
 
   useEffect(() => {
     if (!storeId || !productId) return
@@ -67,7 +74,7 @@ function ProductDetails() {
     return (
       <div className="page-status">
         <h1>{t('Product not found')}</h1>
-        <Link to="/">{t('Back to shop')}</Link>
+        <Link to={catalogHref}>{t('Back to shop')}</Link>
       </div>
     )
   }
@@ -77,7 +84,6 @@ function ProductDetails() {
   const purchaseLimit = purchaseQuantityLimit(option)
   const soldOut = isSoldOut(product.productOptions)
   const canAdd = inCart < purchaseLimit
-  const name = productName(product, i18n.resolvedLanguage)
   const description = productDescription(product, i18n.resolvedLanguage)
   const information = productInformation(product, i18n.resolvedLanguage)
   const categories = categoriesForProduct(product)
@@ -106,7 +112,7 @@ function ProductDetails() {
   return (
     <>
     <div className="product-page__navigation">
-      <Link className="shop-back" to="/">← {t('Back to shop')}</Link>
+      <Link className="shop-back" to={catalogHref}>← {t('Back to shop')}</Link>
       <button type="button" className="product-page__copy" onClick={() => void copyProductLink()}>{t('Copy product link')}</button>
     </div>
     <article className="product-view shop-detail">
