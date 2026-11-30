@@ -30,6 +30,7 @@ const tabIcons = {
 
 export type CatalogNavigation = {
   languages: LanguageChoice[]
+  crmAccess: boolean | string | undefined
   filters: CatalogFilters
   catalogHref: string
   filterLocation: (patch: Partial<CatalogFilters>) => ReturnType<typeof catalogFilterLocation>
@@ -66,7 +67,7 @@ export function StoreLayout() {
   const opening = loading || (store !== null && !languageReady)
   const catalog = useStorefrontCatalog(storeId, filters, catalogRevision, isHome)
   const userId = user?.id
-  const [crmAccess, setCrmAccess] = useState<{ storeId: string; userId: string; token: string } | null>(null)
+  const [crmAccess, setCrmAccess] = useState<{ storeId: string; userId: string; token: string; result: boolean | string } | null>(null)
   const [contacts, setContacts] = useState<StorefrontContacts | null>(null)
   useCustomerPushPermissionSync(standalone, token, userId)
 
@@ -153,13 +154,17 @@ export function StoreLayout() {
     let requestId = 0
     const refreshAccess = () => {
       const current = ++requestId
-      void hasStoreMembership(storeId, userId, token, abort.signal)
-        .then(isMember => {
-          if (!abort.signal.aborted && current === requestId) setCrmAccess(isMember ? { storeId, userId, token } : null)
+      const saveAccess = (result: boolean | string) => {
+        if (abort.signal.aborted || current !== requestId) return
+        setCrmAccess(previous => {
+          if (previous?.storeId === storeId && previous.userId === userId && previous.token === token
+            && (previous.result === result || (previous.result === true && typeof result === 'string'))) return previous
+          return { storeId, userId, token, result }
         })
-        .catch(() => {
-          if (!abort.signal.aborted && current === requestId) setCrmAccess(null)
-        })
+      }
+      void hasStoreMembership(storeId, userId, token, abort.signal).then(saveAccess).catch(cause => {
+        saveAccess(cause instanceof Error ? cause.message : 'Could not load CRM')
+      })
     }
     refreshAccess()
     window.addEventListener('focus', refreshAccess)
@@ -167,8 +172,9 @@ export function StoreLayout() {
     return () => { abort.abort(); window.removeEventListener('focus', refreshAccess); window.clearInterval(timer) }
   }, [storeId, userId, token])
 
-  const canOpenCrm = crmAccess !== null
-    && crmAccess.storeId === storeId && crmAccess.userId === userId && crmAccess.token === token
+  const crmAccessResult = crmAccess && crmAccess.storeId === storeId && crmAccess.userId === userId && crmAccess.token === token
+    ? crmAccess.result : undefined
+  const canOpenCrm = crmAccessResult === true
 
   useEffect(() => {
     if (store && !isHome && !pathname.startsWith('/product/')) document.title = store.name
@@ -232,7 +238,7 @@ export function StoreLayout() {
         </nav>
       </header>
       <main className="main">
-        <Outlet context={{ languages: choices, filters, catalogHref, filterLocation, updateFilters, rememberProduct, restoreScroll, catalog } satisfies CatalogNavigation} />
+        <Outlet context={{ languages: choices, crmAccess: crmAccessResult, filters, catalogHref, filterLocation, updateFilters, rememberProduct, restoreScroll, catalog } satisfies CatalogNavigation} />
       </main>
       {isHome && scrollState.showTopButton && <button type="button" className="back-to-top" aria-label={t('Back to top')} title={t('Back to top')}
         onClick={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>

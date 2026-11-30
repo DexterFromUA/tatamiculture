@@ -1,22 +1,40 @@
-import { Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { Navigate, Outlet, Route, Routes, useOutletContext, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { supabaseConfigured } from './lib/supabase'
 import { ProtectedRoute } from './components/ProtectedRoute'
-import { StoreLayout } from './components/StoreLayout'
+import { StoreLayout, type CatalogNavigation } from './components/StoreLayout'
+import { LoadingIndicator } from './components/LoadingIndicator'
 import { CartProvider } from './context/CartContext'
 import { StoreProvider } from './context/StoreContext'
 import { AgreementPage } from './pages/AgreementPage'
 import { AccountPage } from './pages/AccountPage'
-import { AdminPage } from './pages/AdminPage'
 import { CartPage } from './pages/CartPage'
-import { CatalogAdminPage } from './pages/CatalogAdminPage'
-import { DeliverySettingsPage } from './pages/DeliverySettingsPage'
 import { CatalogPage } from './pages/CatalogPage'
 import { CheckoutPage } from './pages/CheckoutPage'
 import { PhoneAuthPage } from './pages/PhoneAuthPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { ProductPage } from './pages/ProductPage'
 import { ReceiptPage } from './pages/ReceiptPage'
+
+const AdminPage = lazy(() => import('./pages/AdminPage').then(module => ({ default: module.AdminPage })))
+const CatalogAdminPage = lazy(() => import('./pages/CatalogAdminPage').then(module => ({ default: module.CatalogAdminPage })))
+const DeliverySettingsPage = lazy(() => import('./pages/DeliverySettingsPage').then(module => ({ default: module.DeliverySettingsPage })))
+
+function CrmRoutes() {
+  const storefront = useOutletContext<CatalogNavigation>()
+  const { crmAccess } = storefront
+  const { t } = useTranslation()
+  const loading = <LoadingIndicator label={t('Loading CRM…')} />
+
+  if (crmAccess === undefined) return loading
+  if (typeof crmAccess === 'string') return <section className="page-status error" role="alert">{t(crmAccess)}</section>
+  if (!crmAccess) {
+    return <section className="page-status"><h1>{t('Manager access required')}</h1><p>{t('Ask the store owner to add your account to this store.')}</p></section>
+  }
+
+  return <Suspense fallback={loading}><Outlet context={storefront} /></Suspense>
+}
 
 function StoreTree() {
   return (
@@ -70,23 +88,11 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="admin"
-            element={
-              <ProtectedRoute>
-                <AdminPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="admin/catalog"
-            element={
-              <ProtectedRoute>
-                <CatalogAdminPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route path="admin/settings" element={<ProtectedRoute><DeliverySettingsPage /></ProtectedRoute>} />
+          <Route element={<ProtectedRoute><CrmRoutes /></ProtectedRoute>}>
+            <Route path="admin" element={<AdminPage />} />
+            <Route path="admin/catalog" element={<CatalogAdminPage />} />
+            <Route path="admin/settings" element={<DeliverySettingsPage />} />
+          </Route>
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>
