@@ -149,28 +149,28 @@ textarea {
 
 .footer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-areas: 'agreement . instagram' 'install copyright email';
-  align-items: center;
-  gap: 10px clamp(8px, 3vw, 24px);
-  padding: 20px 0 32px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  padding: 28px 0 32px;
   color: var(--muted);
   border-top: 1px solid var(--line);
   font-size: .82rem;
 }
-.footer__agreement, .footer .footer__install { justify-self: start; color: inherit; font-size: inherit; font-weight: 400; text-align: start; overflow-wrap: anywhere; }
-.footer__agreement { grid-area: agreement; text-underline-offset: 4px; }
-.footer__install { grid-area: install; padding-inline: 0; }
-.footer__copyright { grid-area: copyright; justify-self: center; text-align: center; letter-spacing: .01em; }
+.footer__links, .footer__contacts { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 12px; }
+.footer__contacts { align-items: flex-end; }
+.footer__agreement, .footer .footer__install { color: inherit; font-size: inherit; font-weight: 400; text-align: start; text-decoration: none; overflow-wrap: anywhere; }
+.footer__install { padding: 0; }
+.footer__agreement:hover, .footer .footer__install:hover { color: var(--accent); }
+.footer__copyright { grid-column: 1 / -1; padding-top: 18px; border-top: 1px solid var(--line); letter-spacing: .01em; }
 .footer__copyright strong { color: var(--ink); font-weight: 600; }
-.footer__contact { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-self: end; gap: 6px; max-width: 100%; color: var(--ink); text-align: end; text-decoration: none; overflow-wrap: anywhere; }
-.footer__contact svg { color: var(--muted); }
-.footer__contact:hover > span { text-decoration: underline; text-underline-offset: 4px; }
-.footer__instagram { grid-area: instagram; }
-.footer__email { grid-area: email; }
+.footer__contact { display: flex; align-items: center; justify-content: flex-end; gap: 9px; max-width: 100%; color: inherit; text-align: end; text-decoration: none; overflow-wrap: anywhere; }
+.footer__contact span { min-width: 0; }
+.footer__contact svg { flex: 0 0 auto; color: var(--ink); }
+.footer__contact:hover { color: var(--accent); }
 @media (max-width: 600px) {
-  .footer { column-gap: 8px; font-size: .75rem; }
-  .footer__copyright { max-width: 16ch; }
+  .footer { gap: 20px 12px; padding-block: 24px; font-size: .75rem; }
+  .footer__links, .footer__contacts { gap: 14px; }
+  .footer__copyright { padding-top: 16px; }
 }
 
 .page-head {

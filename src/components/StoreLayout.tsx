@@ -233,9 +233,11 @@ export function StoreLayout() {
         </svg>
       </button>}
       <footer className="footer">
-        <NavLink to={agreementPath} className="footer__agreement">{t('User agreement')}</NavLink>
-        {!standalone && !/^\/admin(?:\/|$)/.test(pathname) && <PwaInstallOffer placement="footer" />}
-        <span className="footer__copyright"><strong>{store.name}</strong> © {new Date().getFullYear()}</span>
+        <div className="footer__links">
+          <NavLink to={agreementPath} className="footer__agreement">{t('User agreement')}</NavLink>
+          {!standalone && !/^\/admin(?:\/|$)/.test(pathname) && <PwaInstallOffer placement="footer" />}
+        </div>
+        <div className="footer__contacts">
         {contacts?.instagram_url && <a className="footer__contact footer__instagram" href={contacts.instagram_url} target="_blank" rel="noopener noreferrer">
           <span><span className="sr-only">Instagram </span>@{contacts.instagram_url.split('/').filter(Boolean).pop()}</span>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -251,6 +253,8 @@ export function StoreLayout() {
             <path d="m3.5 7 8.5 6 8.5-6" />
           </svg>
         </a>}
+        </div>
+        <span className="footer__copyright"><strong>{store.name}</strong> © {new Date().getFullYear()}</span>
       </footer>
       {standalone && <nav className="app-tabs" aria-label={t('Store navigation')}>
         <div className="app-tabs__inner">
