@@ -10,6 +10,7 @@ export const bannerIcon = '/tatami-mark-transparent.png'
 export const bannerSizeLimits = { minWidth: 50, maxWidth: 100, minHeight: 140, maxHeight: 1600 }
 export const bannerTextShare = { min: 20, max: 80, default: 50 }
 export const bannerTextPosition = { min: 0, max: 100, default: 50 }
+export const bannerTextScale = { min: 30, default: 100 }
 export const bannerMediaPosition = { min: 0, max: 100, default: 50 }
 export const bannerSlideInterval = { min: 2, max: 60, default: 5 }
 export type BannerDevice = 'desktop' | 'mobile'
@@ -46,7 +47,14 @@ type LegacyBannerLayout = {
 export type BannerCopy = { kicker: string; title: string; description: string }
 type LegacyBannerCopy = Partial<Record<`${keyof BannerCopy}_${'uk' | 'en'}`, string>>
 
-export type BannerDeviceSettings = {
+export type BannerTextLayout = {
+  text_x_percent: number
+  text_y_percent: number
+  text_scale_percent: number
+  text_rotation_degrees: number
+}
+
+export type BannerDeviceSettings = BannerTextLayout & {
   translations: ContentTranslations<BannerCopy>
   enabled: boolean
   images: BannerImage[]
@@ -55,8 +63,7 @@ export type BannerDeviceSettings = {
   height_px: number | null
   text_percent: number | null
   text_overlay: boolean
-  text_x_percent: number
-  text_y_percent: number
+  text_only_layout: BannerTextLayout
   background_color: string | null
   text_overlay_background_color: string | null
   text_overlay_background_transparency: number
@@ -79,6 +86,14 @@ export const defaultBannerAdvancedSettings: Omit<BannerDeviceSettings, 'translat
   text_overlay: false,
   text_x_percent: bannerTextPosition.default,
   text_y_percent: bannerTextPosition.default,
+  text_scale_percent: bannerTextScale.default,
+  text_rotation_degrees: 0,
+  text_only_layout: {
+    text_x_percent: bannerTextPosition.min,
+    text_y_percent: bannerTextPosition.default,
+    text_scale_percent: bannerTextScale.default,
+    text_rotation_degrees: 0,
+  },
   background_color: null,
   text_overlay_background_color: null,
   text_overlay_background_transparency: bannerTextOverlayBackground.transparency,
@@ -93,9 +108,9 @@ export const defaultBannerAdvancedSettings: Omit<BannerDeviceSettings, 'translat
   slide_interval_seconds: bannerSlideInterval.default,
 }
 
-type MediaPositionKey = 'media_x_percent' | 'media_y_percent'
-type StoredBannerDeviceSettings = Omit<BannerDeviceSettings, MediaPositionKey | 'translations'>
-  & Partial<Pick<BannerDeviceSettings, MediaPositionKey | 'translations'>> & LegacyBannerCopy
+type OptionalStoredSetting = 'media_x_percent' | 'media_y_percent' | 'translations' | 'text_scale_percent' | 'text_rotation_degrees' | 'text_only_layout'
+type StoredBannerDeviceSettings = Omit<BannerDeviceSettings, OptionalStoredSetting>
+  & Partial<Pick<BannerDeviceSettings, OptionalStoredSetting>> & LegacyBannerCopy
 
 export type Banner = Partial<LegacyBannerLayout> & LegacyBannerCopy & {
   store_id: string
@@ -114,6 +129,14 @@ export type Banner = Partial<LegacyBannerLayout> & LegacyBannerCopy & {
 
 export function bannerDeviceForWidth(width: number): BannerDevice {
   return width <= 700 ? 'mobile' : 'desktop'
+}
+
+export function hasPositionedBannerText(banner: BannerDeviceSettings) {
+  return banner.content_mode === 'text' || (banner.content_mode === 'both' && banner.text_overlay)
+}
+
+export function bannerTextLayout(banner: BannerDeviceSettings): BannerTextLayout {
+  return banner.content_mode === 'text' ? banner.text_only_layout : banner
 }
 
 function legacyBannerTranslations(copy?: LegacyBannerCopy | null): ContentTranslations<BannerCopy> {
@@ -140,6 +163,9 @@ export function bannerSettingsForDevice(banner: Banner | null | undefined, devic
     translations: settings.translations ?? legacyBannerTranslations(settings),
     media_x_percent: settings.media_x_percent ?? defaults.media_x_percent,
     media_y_percent: settings.media_y_percent ?? defaults.media_y_percent,
+    text_scale_percent: settings.text_scale_percent ?? defaults.text_scale_percent,
+    text_rotation_degrees: settings.text_rotation_degrees ?? defaults.text_rotation_degrees,
+    text_only_layout: settings.text_only_layout ?? defaults.text_only_layout,
   }
 
   const images = banner?.images?.filter(image => typeof image?.url === 'string' && image.url) ?? []

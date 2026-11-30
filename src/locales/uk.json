@@ -885,6 +885,8 @@
     "Resend in {{seconds}} s": "Повторно через {{seconds}} с",
     "Reset settings": "Скинути налаштування",
     "Resize banner": "Змінити розмір банера",
+    "Resize banner text": "Змінити розмір тексту банера",
+    "Rotate banner text": "Повернути текст банера",
     "Resolve the TTN attempt before splitting the order.": "Спочатку завершіть або закрийте спробу створення ТТН.",
     "Restock demand": "Попит на надходження",
     "Retry remaining orders": "Повторити решту замовлень",

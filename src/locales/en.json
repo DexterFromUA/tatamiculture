@@ -887,6 +887,8 @@
     "Resend in {{seconds}} s": "Resend in {{seconds}} s",
     "Reset settings": "Reset settings",
     "Resize banner": "Resize banner",
+    "Resize banner text": "Resize banner text",
+    "Rotate banner text": "Rotate banner text",
     "Resolve the TTN attempt before splitting the order.": "Resolve the TTN attempt before splitting the order.",
     "Restock demand": "Restock demand",
     "Retry remaining orders": "Retry remaining orders",
