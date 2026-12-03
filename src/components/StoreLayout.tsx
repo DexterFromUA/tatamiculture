@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useCart } from '../context/CartContext'
@@ -211,6 +212,7 @@ export function StoreLayout() {
     : { to: '/login', icon: 'account', label: t('Sign in'), active: pathname === '/register' })
 
   return (
+    <>
     <div className={`shell${standalone ? ' shell--standalone' : ''}${fullWidth ? ' shell--full-width' : ''}`}>
       {standalone && isHome && !initializing && !restoreFailed && token && <PushNotificationsPrompt token={token} />}
       <header className={`topbar${isHome ? ' topbar--scroll' : ''}${isHome && !scrollState.headerVisible ? ' topbar--hidden' : ''}`} inert={isHome && !scrollState.headerVisible}>
@@ -270,7 +272,8 @@ export function StoreLayout() {
         </div>
         <span className="footer__copyright"><strong>{store.name}</strong> © {new Date().getFullYear()}</span>
       </footer>
-      {standalone && <nav className="app-tabs" aria-label={t('Store navigation')}>
+    </div>
+    {standalone && createPortal(<nav className="app-tabs" aria-label={t('Store navigation')}>
         <div className="app-tabs__inner">
           {tabs.map(tab => <NavLink key={tab.icon} to={tab.to} end={tab.to === '/'}
             className={({ isActive }) => isActive || tab.active ? 'app-tabs__link active' : 'app-tabs__link'}>
@@ -281,7 +284,7 @@ export function StoreLayout() {
             <span>{tab.label}</span>
           </NavLink>)}
         </div>
-      </nav>}
-    </div>
+      </nav>, document.body)}
+    </>
   )
 }
