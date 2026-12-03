@@ -254,6 +254,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
   const categoryFormId = useId()
   const [selected, setSelected] = useState<string[]>([])
   const [bulkAction, setBulkAction] = useState('')
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
   const [page, setPage] = useState(1)
   const [catalogRevision, setCatalogRevision] = useState(0)
   const reloadCatalogue = () => setCatalogRevision(revision => revision + 1)
@@ -945,6 +946,10 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
 
   const applyBulk = async () => {
     if (!store || !token || !bulkAction || selected.length === 0 || saving) return
+    if (bulkAction === 'delete') {
+      setBulkDeleteOpen(true)
+      return
+    }
     setSaving(true)
     setError(null)
     try {
@@ -966,6 +971,40 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('Could not save product'))
     } finally {
+      setSaving(false)
+    }
+  }
+
+  const deleteSelectedProducts = async () => {
+    if (!store || !token || !selected.length || saving) return
+    setSaving(true)
+    setDeleting(true)
+    setError(null)
+    let deletedCount = 0
+    const failedIds: string[] = []
+    let orderLinkedCount = 0
+    try {
+      for (const productId of selected) {
+        try {
+          await supabaseRequest<boolean>('/rest/v1/rpc/delete_catalog_product', {
+            method: 'POST', token, body: JSON.stringify({ p_store_id: store.id, p_product_id: productId }),
+          })
+          deletedCount++
+        } catch (cause) {
+          failedIds.push(productId)
+          if (cause instanceof SupabaseError && cause.code === '23503') orderLinkedCount++
+        }
+      }
+
+      setSelected(failedIds)
+      setBulkAction('')
+      if (deletedCount) addToast(t('Products deleted: {{count}}', { count: deletedCount }))
+      if (orderLinkedCount) setError(t('Some selected products could not be deleted because they are linked to orders: {{count}}', { count: orderLinkedCount }))
+      else if (failedIds.length) setError(t('Could not delete product'))
+      reloadCatalogue()
+      refreshProducts()
+    } finally {
+      setDeleting(false)
       setSaving(false)
     }
   }
@@ -1028,7 +1067,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
       refreshProducts()
     } catch (cause) {
       setError(cause instanceof SupabaseError && cause.code === '23503'
-        ? t('This product is linked to orders or stock history. Hide it from the storefront instead.')
+        ? t('This product is linked to an order and cannot be deleted.')
         : cause instanceof Error ? cause.message : t('Could not delete product'))
     } finally {
       setDeleting(false)
@@ -1162,6 +1201,7 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
                 <option value="">{t('Bulk action')}</option>
                 <option value="publish">{t('Publish')}</option>
                 <option value="hide">{t('Hide')}</option>
+                <option value="delete">{t('Delete selected products')}</option>
                 <option value="uncategorized">{t('Clear categories')}</option>
                 {categoryOptions.map(({ category, label }) => <option key={category.id} value={category.id}>{t('Replace categories with {{category}}', { category: label })}</option>)}
               </select>
@@ -1468,6 +1508,17 @@ export function CatalogAdminPage({ embedded = false, initialSearch = '', initial
         onClose={confirmed => {
           setProductToDelete(null)
           if (confirmed) void deleteProduct(productToDelete.id)
+        }}
+      />}
+      {bulkDeleteOpen && <ConfirmationDialog
+        title={t('Delete selected products')}
+        message={t('Permanently delete {{count}} selected products from the catalogue?', { count: selected.length })}
+        details={[t('Products linked to orders cannot be deleted.'), t('This action cannot be undone.')]}
+        confirmLabel={t('Delete')}
+        confirmDisabled={saving || categoryBusy || selected.length === 0}
+        onClose={confirmed => {
+          setBulkDeleteOpen(false)
+          if (confirmed) void deleteSelectedProducts()
         }}
       />}
     </section>
