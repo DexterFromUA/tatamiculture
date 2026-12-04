@@ -53,3 +53,7 @@ verify_jwt = false
 [functions.crm-import-manto]
 # The handler validates the bearer token and store membership.
 verify_jwt = false
+
+[functions.translate-product-copy]
+# The handler validates the bearer token and store membership.
+verify_jwt = false

@@ -2611,6 +2611,8 @@ input[type="date"] { color-scheme: light; }
 .product-workspace__section-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
 .product-workspace__section-heading span { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 30px; border: 1px solid var(--crm-border); color: var(--muted); font-size: .7rem; font-weight: 700; }
 .product-workspace__section-heading h3 { margin: 0; font-size: 1.05rem; letter-spacing: -.02em; }
+.product-translation-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: -8px 0 18px; }
+.product-translation-control .muted { margin: 0; font-size: .82rem; }
 .catalog-product-workspace .field { min-width: 0; }
 .catalog-product-workspace :is(.field input:not([type="file"]), .field textarea, .catalog-cost-field input, .catalog-cost-field select, .variant-field input) { box-sizing: border-box; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--crm-border); background: var(--card); color: var(--ink); font: inherit; }
 .catalog-product-workspace .field textarea { resize: vertical; }
