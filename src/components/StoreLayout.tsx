@@ -29,6 +29,12 @@ const tabIcons = {
   account: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2',
 }
 
+function isTextEntryElement(element: Element | null): boolean {
+  if (element instanceof HTMLTextAreaElement || (element instanceof HTMLElement && element.isContentEditable)) return true
+  if (!(element instanceof HTMLInputElement)) return false
+  return !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(element.type)
+}
+
 export type CatalogNavigation = {
   languages: LanguageChoice[]
   crmAccess: boolean | string | undefined
@@ -78,6 +84,28 @@ export function StoreLayout() {
     mode.addEventListener('change', update)
     return () => mode.removeEventListener('change', update)
   }, [])
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const updateKeyboardState = () => {
+      const keyboardHeight = window.innerHeight - (viewport?.height ?? window.innerHeight)
+      const keyboardOpen = standalone && isTextEntryElement(document.activeElement)
+        && keyboardHeight > Math.max(140, window.innerHeight * 0.18)
+      document.body.classList.toggle('app-keyboard-open', keyboardOpen)
+    }
+    document.addEventListener('focusin', updateKeyboardState)
+    document.addEventListener('focusout', updateKeyboardState)
+    window.addEventListener('resize', updateKeyboardState)
+    viewport?.addEventListener('resize', updateKeyboardState)
+    updateKeyboardState()
+    return () => {
+      document.removeEventListener('focusin', updateKeyboardState)
+      document.removeEventListener('focusout', updateKeyboardState)
+      window.removeEventListener('resize', updateKeyboardState)
+      viewport?.removeEventListener('resize', updateKeyboardState)
+      document.body.classList.remove('app-keyboard-open')
+    }
+  }, [standalone])
 
   useEffect(() => {
     if (standalone && !opening && !(loadFailed && !navigator.onLine)) {
