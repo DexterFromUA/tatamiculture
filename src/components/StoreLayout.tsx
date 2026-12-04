@@ -156,10 +156,13 @@ export function StoreLayout() {
       const currentY = Math.max(0, window.scrollY)
       if (catalogReady.current) homeScrollPosition.current = currentY
       const delta = currentY - previousY
-      setScrollState(current => ({
-        headerVisible: currentY < 100 ? true : Math.abs(delta) >= 4 ? delta < 0 : current.headerVisible,
-        showTopButton: currentY > 400,
-      }))
+      const nextHeaderVisible = currentY < 100 ? true : Math.abs(delta) >= 4 ? delta < 0 : null
+      const nextShowTopButton = currentY > 400
+      setScrollState(current => {
+        const headerVisible = nextHeaderVisible ?? current.headerVisible
+        if (headerVisible === current.headerVisible && nextShowTopButton === current.showTopButton) return current
+        return { headerVisible, showTopButton: nextShowTopButton }
+      })
       if (Math.abs(delta) >= 4 || currentY < 100) previousY = currentY
     }
     onScroll()
