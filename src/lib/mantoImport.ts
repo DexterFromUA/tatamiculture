@@ -1,4 +1,4 @@
-import { supabaseBlob, supabaseRequest } from './supabase'
+import { productMediaR2Configured, supabaseBlob, supabaseRequest, uploadProductImage } from './supabase'
 import { fetchAll } from './crm'
 import type { CatalogExchangeRate } from './catalogCosts'
 import type { CatalogImportSettings } from './catalogImportSettings'
@@ -203,4 +203,49 @@ export async function downloadMantoPhotos(storeId: string, token: string, urls: 
   }
   signal.throwIfAborted()
   return files
+}
+
+export function isLegacyCatalogMedia(url?: string | null) {
+  return url?.startsWith('https://qdahhrhhuoupkdjhiygx.supabase.co/storage/v1/object/public/product-images/') === true
+}
+
+export async function restoreMantoPhotos(
+  storeId: string, productId: string, token: string, source: MantoSourceLink,
+  options: { gallery: boolean; guide: boolean }, signal: AbortSignal,
+) {
+  if (!productMediaR2Configured) throw new Error('R2 media storage is not configured.')
+  if (!source.url) throw new Error('Enter a link to a Manto product.')
+  const product = await readMantoProduct(storeId, token, source.url, signal)
+  if (product.id !== source.manto_product_id) throw new Error('This link leads to a different Manto product.')
+  const galleryUrls = options.gallery ? product.imageUrls : []
+  const guideUrl = options.guide ? product.sizeGuide : null
+  if (options.gallery && !galleryUrls.length && !guideUrl) throw new Error('Manto has no photos for this product.')
+
+  const urls = [...new Set([...galleryUrls, ...(guideUrl ? [guideUrl] : [])])]
+  const files = await downloadMantoPhotos(storeId, token, urls, signal)
+  const galleryFiles = galleryUrls.every(url => files.has(url)) ? galleryUrls : []
+  const hasGuide = !!guideUrl && files.has(guideUrl)
+  if (!galleryFiles.length && !hasGuide) {
+    throw new Error(options.gallery ? 'Some Manto images could not be downloaded.' : 'Replace the unavailable size chart in the editor.')
+  }
+
+  const paths = new Map<string, string>()
+  for (const url of new Set([...galleryFiles, ...(hasGuide ? [guideUrl] : [])])) {
+    signal.throwIfAborted()
+    const { storagePath } = await uploadProductImage(productId, files.get(url)!, token)
+    paths.set(url, storagePath)
+  }
+
+  signal.throwIfAborted()
+  const restored = await supabaseRequest<{ photos: number; size_guide_restored: boolean; size_guide_pending: boolean }>('/rest/v1/rpc/restore_manto_product_media', {
+    method: 'POST', token, signal,
+    body: JSON.stringify({
+      p_store_id: storeId,
+      p_product_id: productId,
+      p_manto_product_id: source.manto_product_id,
+      p_photo_paths: [...new Set(galleryFiles.map(url => paths.get(url)))],
+      p_size_guide_path: guideUrl ? paths.get(guideUrl) ?? null : null,
+    }),
+  })
+  return { ...restored, galleryUnavailable: options.gallery && !galleryFiles.length }
 }

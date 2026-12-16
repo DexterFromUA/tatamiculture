@@ -14,6 +14,7 @@ import { CrmSaveBar } from "../components/CrmSaveBar";
 import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { ImportMantoDialog } from "../components/ImportMantoDialog";
 import { MantoRefreshButton } from "../components/MantoRefreshButton";
+import { MantoRestorePhotosButton } from "../components/MantoRestorePhotosButton";
 import { ProductTranslationButton } from "../components/ProductTranslationButton";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import {
@@ -29,6 +30,7 @@ import { useAuth } from "../context/AuthContext";
 import { useStore } from "../context/StoreContext";
 import { useToast } from "../context/ToastContext";
 import {
+  productMediaR2Configured,
   SupabaseError,
   supabaseConfigured,
   supabaseRequest,
@@ -62,6 +64,7 @@ import {
   downloadMantoPhotos,
   getMantoDraftPricing,
   getMantoSourceLinks,
+  isLegacyCatalogMedia,
   readMantoProduct,
   refreshCatalogueMantoStock,
   refreshMantoStock,
@@ -179,6 +182,7 @@ type Draft = {
   imageOrder: string[];
   translations: ContentTranslations<ProductCopy>;
   sizeGuideImages: SizeGuideDraftImage[];
+  initialSizeGuideImageUrls: string[];
   id?: string;
   price: string;
   discountPercent: string;
@@ -192,7 +196,6 @@ type Draft = {
   isNew: boolean;
   images: ProductImage[];
   newImageFiles: File[];
-  removedImageIds: string[];
   variants: DraftVariant[];
   mantoSource?: MantoSource;
 };
@@ -225,6 +228,7 @@ const blankDraft = (defaults: VariantDefaults): Draft => ({
   imageOrder: [],
   translations: {},
   sizeGuideImages: [],
+  initialSizeGuideImageUrls: [],
   price: "0",
   discountPercent: "",
   stackCustomerDiscount: false,
@@ -237,7 +241,6 @@ const blankDraft = (defaults: VariantDefaults): Draft => ({
   isNew: false,
   images: [],
   newImageFiles: [],
-  removedImageIds: [],
   variants: [blankVariant(defaults)],
 });
 
@@ -342,11 +345,18 @@ function toDraft(product: CatalogProduct, language?: string): Draft {
     names[editorLanguage] = product.name;
   if (!descriptions.uk.trim() && !descriptions.en.trim())
     descriptions[editorLanguage] = product.description;
+  const images = product.product_images
+    .map(({ id, public_url, storage_path, position }) => ({
+      id, public_url, storage_path, position,
+    }))
+    .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  const initialSizeGuideImageUrls = getSizeGuideImageUrls(
+    product.size_guide_image_url,
+    product.size_guide_extra_image_urls,
+  );
   return {
     key: product.id,
-    imageOrder: [...product.product_images]
-      .sort((a, b) => a.position - b.position)
-      .map((image) => `saved:${image.id}`),
+    imageOrder: images.map((image) => `saved:${image.id}`),
     translations: product.translations ?? {
       uk: {
         name: names.uk,
@@ -363,10 +373,10 @@ function toDraft(product: CatalogProduct, language?: string): Draft {
         careInstructions: product.care_instructions_en ?? "",
       },
     },
-    sizeGuideImages: getSizeGuideImageUrls(
-      product.size_guide_image_url,
-      product.size_guide_extra_image_urls,
-    ).map((url, index) => ({ key: `saved-${index}`, url })),
+    sizeGuideImages: initialSizeGuideImageUrls.map((url, index) => ({
+      key: `saved-${index}`, url,
+    })),
+    initialSizeGuideImageUrls,
     id: product.id,
     price: String(Number(product.product_variants[0]?.price ?? 0) / 100),
     discountPercent:
@@ -380,9 +390,8 @@ function toDraft(product: CatalogProduct, language?: string): Draft {
     categoryIds: assignedCategoryIds(product),
     isActive: product.is_active,
     isNew: product.is_new === true,
-    images: [...product.product_images].sort((a, b) => a.position - b.position),
+    images,
     newImageFiles: [],
-    removedImageIds: [],
     variants: product.product_variants.map(
       ({
         id,
@@ -1516,19 +1525,36 @@ export function CatalogAdminPage({
           image.key,
         );
         sizeGuideImageUrls.push(publicUrl);
-        // Keep completed uploads in the draft if a later step fails.
-        setDraft((current) =>
-          current?.key === productId
-            ? {
-                ...current,
-                sizeGuideImages: current.sizeGuideImages.map((item) =>
-                  item.key === image.key
-                    ? { key: item.key, url: publicUrl }
-                    : item,
-                ),
-              }
-            : current,
-        );
+      }
+
+      const galleryChanged =
+        draft.imageOrder.length !== draft.images.length ||
+        draft.images.some((image, index) => draft.imageOrder[index] !== `saved:${image.id}`);
+      const guidesChanged =
+        sizeGuideImageUrls.length !== draft.initialSizeGuideImageUrls.length ||
+        sizeGuideImageUrls.some((url, index) => url !== draft.initialSizeGuideImageUrls[index]);
+      let gallery: ProductImage[] | null = null;
+      if (galleryChanged) {
+        const existing = new Map(draft.images.map((image) => [`saved:${image.id}`, image]));
+        gallery = [];
+        for (const [position, key] of draft.imageOrder.entries()) {
+          const image = existing.get(key);
+          if (image) {
+            gallery.push({ ...image, position });
+            continue;
+          }
+          const file = draft.newImageFiles[Number(key.slice("new:".length))];
+          if (!file) throw new Error(t("Could not save product photos."));
+          const id = imageIds.current.get(file) ?? crypto.randomUUID();
+          imageIds.current.set(file, id);
+          const { publicUrl, storagePath } = await uploadProductImage(productId, file, token, id);
+          gallery.push({
+            id,
+            public_url: publicUrl,
+            storage_path: storagePath,
+            position,
+          });
+        }
       }
 
       const current = products.find((product) => product.id === productId);
@@ -1656,60 +1682,20 @@ export function CatalogAdminPage({
           );
         }
       }
-      const removedImages = draft.images.filter((image) =>
-        draft.removedImageIds.includes(image.id),
-      );
-      const retainedImages = draft.images.filter(
-        (image) => !draft.removedImageIds.includes(image.id),
-      );
-      await Promise.all(
-        removedImages.map(async (image) => {
-          await supabaseRequest(
-            `/rest/v1/product_images?id=eq.${encodeURIComponent(image.id)}`,
-            { method: "DELETE", token },
-          );
-        }),
-      );
-      await Promise.all(
-        retainedImages.map((image) =>
-          supabaseRequest(
-            `/rest/v1/product_images?id=eq.${encodeURIComponent(image.id)}`,
-            {
-              method: "PATCH",
-              token,
-              body: JSON.stringify({
-                position: draft.imageOrder.indexOf(`saved:${image.id}`),
-              }),
-            },
-          ),
-        ),
-      );
-      const uploadedImages = await Promise.all(
-        draft.newImageFiles.map(async (file) => {
-          const id = imageIds.current.get(file) ?? crypto.randomUUID();
-          imageIds.current.set(file, id);
-          return {
-            id,
-            ...(await uploadProductImage(productId, file, token, id)),
-          };
-        }),
-      );
-      await Promise.all(
-        uploadedImages.map((image, index) =>
-          supabaseRequest("/rest/v1/product_images?on_conflict=id", {
-            method: "POST",
-            token,
-            headers: { Prefer: "resolution=merge-duplicates" },
-            body: JSON.stringify({
-              id: image.id,
-              product_id: productId,
-              public_url: image.publicUrl,
-              storage_path: image.storagePath,
-              position: draft.imageOrder.indexOf(`new:${index}`),
-            }),
+      if (galleryChanged || guidesChanged) {
+        await supabaseRequest("/rest/v1/rpc/save_catalog_product_media", {
+          method: "POST",
+          token,
+          body: JSON.stringify({
+            p_store_id: store.id,
+            p_product_id: productId,
+            p_original_gallery: galleryChanged ? draft.images : null,
+            p_gallery: gallery,
+            p_original_guides: guidesChanged ? draft.initialSizeGuideImageUrls : null,
+            p_guides: guidesChanged ? sizeGuideImageUrls : null,
           }),
-        ),
-      );
+        });
+      }
       await setProductCategories([productId], draft.categoryIds, token);
       if (draft.defaultCostEdited || costs.length > 0) {
         await saveCatalogCosts(
@@ -1724,11 +1710,7 @@ export function CatalogAdminPage({
       await supabaseRequest(productPath, {
         method: "PATCH",
         token,
-        body: JSON.stringify({
-          ...payload,
-          size_guide_image_url: sizeGuideImageUrls[0] ?? "",
-          size_guide_extra_image_urls: sizeGuideImageUrls.slice(1),
-        }),
+        body: JSON.stringify(payload),
       });
       for (const { variant, fields } of variants) {
         const previousQuantity = savedStock.current.get(variant.key);
@@ -2392,6 +2374,14 @@ export function CatalogAdminPage({
             >
               {!showStock
                 ? pageProducts.map((product) => {
+                    const photoSource = mantoLinks?.get(product.id);
+                    const hasLegacyGallery = product.product_images.some(
+                      (image) => isLegacyCatalogMedia(image.public_url),
+                    );
+                    const needsGallery = product.product_images.length === 0 || hasLegacyGallery;
+                    const needsSizeGuide = isLegacyCatalogMedia(product.size_guide_image_url);
+                    const missingExtraGuides = (product.size_guide_extra_image_urls ?? []).filter(isLegacyCatalogMedia).length;
+                    const canRestoreManto = productMediaR2Configured && storeId && token && photoSource?.url;
                     const unavailable = product.product_variants.filter(
                       (variant) => totalStock(variant) === 0,
                     ).length;
@@ -2445,6 +2435,15 @@ export function CatalogAdminPage({
                               : ""}
                           </span>
                           <ProductTimestamps product={product} />
+                          {hasLegacyGallery && !canRestoreManto && (
+                            <span>{t("Replace unavailable product photos in the editor.")}</span>
+                          )}
+                          {needsSizeGuide && !canRestoreManto && (
+                            <span>{t("Replace the unavailable size chart in the editor.")}</span>
+                          )}
+                          {missingExtraGuides > 0 && (
+                            <span>{t("Replace or remove additional size charts in the editor ({{count}}).", { count: missingExtraGuides })}</span>
+                          )}
                         </div>
                         <div className="crm-order__actions catalog-admin__actions">
                           <button
@@ -2476,6 +2475,18 @@ export function CatalogAdminPage({
                             {t(product.is_active ? "Hide" : "Publish")}
                           </button>
                           {mantoRefreshButton(product.id)}
+                          {!!canRestoreManto && (needsGallery || needsSizeGuide) && (
+                            <MantoRestorePhotosButton
+                              storeId={storeId}
+                              productId={product.id}
+                              token={token}
+                              source={photoSource}
+                              gallery={needsGallery}
+                              guide={needsSizeGuide || !product.size_guide_image_url?.trim()}
+                              disabled={saving || categoryBusy}
+                              onRestored={reloadCatalogue}
+                            />
+                          )}
                           <button
                             type="button"
                             className="text-btn product-editor__delete"
@@ -3116,10 +3127,6 @@ export function CatalogAdminPage({
                                   imageOrder: current.imageOrder.filter(
                                     (item) => item !== photo,
                                   ),
-                                  removedImageIds: [
-                                    ...current.removedImageIds,
-                                    image!.id,
-                                  ],
                                 };
                               return {
                                 ...current,

@@ -1,0 +1,26 @@
+{
+  "name": "tatami-media",
+  "account_id": "4aa4019250071b74b1bef3bd3ffe53a7",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-16",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["0 * * * *"] },
+  "routes": [
+    {
+      "pattern": "media.tatamiculture.com",
+      "custom_domain": true
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "tatami-media"
+    }
+  ],
+  "vars": {
+    "SUPABASE_URL": "https://qdahhrhhuoupkdjhiygx.supabase.co",
+    "ALLOWED_ORIGINS": "https://tatamiculture.com,https://www.tatamiculture.com,http://localhost:5173,http://localhost:5174",
+    "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFkYWhocmhodW91cGtkamhpeWd4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0NTM1MDUsImV4cCI6MjEwNzAyOTUwNX0.-6hZdyJiBNjIUEq7Tcharc7P_R-gcct1qynmps8u5hQ"
+  }
+}

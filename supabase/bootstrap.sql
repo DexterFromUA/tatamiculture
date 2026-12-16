@@ -3,7 +3,7 @@
 -- Выполните файл целиком в SQL Editor под ролью postgres.
 -- Создаётся пустой магазин tatami. Существующие заказы, пользователи, файлы
 -- и ключи интеграций не копируются. Владелец назначается через seed-owner.sql.
--- Учтены миграции репозитория по 20261126102715 включительно.
+-- Учтены миграции репозитория по 20261216202000 включительно.
 BEGIN;
 
 DO $$
@@ -3837,7 +3837,39 @@ INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES
   ('20261124161810', 'verified_sms_broadcast'),
   ('20261124163521', 'crm_audit_log'),
   ('20261126094813', 'manto_catalog_import'),
-  ('20261126102715', 'catalog_import_settings')
+  ('20261126102715', 'catalog_import_settings'),
+  ('20261127120000', 'storefront_full_width'),
+  ('20261127121500', 'storefront_language_switch'),
+  ('20261127123000', 'refresh_manto_stock'),
+  ('20261127124000', 'editable_supplier_stock'),
+  ('20261127125000', 'combine_catalog_stock'),
+  ('20261127130000', 'storefront_default_language'),
+  ('20261128120000', 'banner_video'),
+  ('20261128121000', 'storefront_in_stock_filter'),
+  ('20261128122000', 'banner_layout'),
+  ('20261128123000', 'enable_banner_custom_size'),
+  ('20261128124000', 'increase_banner_height_limit'),
+  ('20261128125000', 'banner_text_by_device'),
+  ('20261128130000', 'banner_text_media_ratio'),
+  ('20261128131000', 'banner_fill_media'),
+  ('20261128132000', 'banner_content_mode'),
+  ('20261128133000', 'banner_content_by_device'),
+  ('20261128134000', 'banner_slideshow_settings'),
+  ('20261128135000', 'banner_text_overlay'),
+  ('20261128140000', 'banner_media_background'),
+  ('20261128141000', 'banner_text_overlay_background'),
+  ('20261128142000', 'banner_text_outline_shadow'),
+  ('20261128143000', 'banner_overlay_text_color'),
+  ('20261129120000', 'catalog_variant_defaults'),
+  ('20261129121000', 'banner_device_settings'),
+  ('20261129215500', 'storefront_language_packs'),
+  ('20261129223000', 'storefront_default_language_packs'),
+  ('20261129231000', 'catalog_content_translations'),
+  ('20261203120000', 'allow_delete_products_without_orders'),
+  ('20261216194500', 'restore_manto_product_media'),
+  ('20261216200000', 'reduce_idle_background_checks'),
+  ('20261216201500', 'safe_catalog_media'),
+  ('20261216202000', 'track_nova_poshta_on_scheduled_slot')
 ON CONFLICT (version) DO NOTHING;
 
 create function public.list_crm_customers(p_store_id uuid)
@@ -11196,6 +11228,3588 @@ notify pgrst, 'reload schema';
 -- Обновление курсов начинается по расписанию, даже если НБУ недоступен при установке.
 SELECT cron.schedule('tatami-catalog-exchange-rates', '*/15 * * * *',
                      'select public.refresh_catalog_exchange_rates()');
+
+SET LOCAL search_path TO DEFAULT;
+
+-- 20261127120000_storefront_full_width.sql
+alter table public.storefront_theme_settings
+  add column if not exists full_width boolean not null default false;
+
+notify pgrst, 'reload schema';
+
+-- 20261127121500_storefront_language_switch.sql
+alter table public.storefront_theme_settings
+  add column if not exists show_language_switch boolean not null default true;
+
+notify pgrst, 'reload schema';
+
+-- 20261127123000_refresh_manto_stock.sql
+create function public.refresh_manto_stock(
+  p_store_id uuid,
+  p_product_id uuid,
+  p_manto_product_id text,
+  p_quantities jsonb,
+  p_checked_at timestamptz
+) returns jsonb
+language plpgsql security invoker strict set search_path = '' as $$
+declare
+  current_snapshot jsonb;
+  updated_variants jsonb;
+begin
+  select source.snapshot into current_snapshot
+  from public.manto_product_sources as source
+  where source.store_id = p_store_id and source.product_id = p_product_id
+    and source.manto_product_id = p_manto_product_id
+  for update;
+
+  if not found or (current_snapshot->>'checkedAt')::timestamptz > p_checked_at then
+    return current_snapshot;
+  end if;
+
+  with quantities as (
+    select key, value
+    from jsonb_each(p_quantities)
+    where case when jsonb_typeof(value) = 'number' then
+      value::numeric between 0 and 2147483647 and value::numeric = trunc(value::numeric)
+    else false end
+  )
+  select coalesce(jsonb_agg(
+    case when quantity.value is not null then jsonb_set(variant.value, '{quantity}', quantity.value)
+      else variant.value end
+    order by variant.position
+  ), '[]'::jsonb)
+  into updated_variants
+  from jsonb_array_elements(current_snapshot->'variants') with ordinality as variant(value, position)
+  left join quantities as quantity on quantity.key = variant.value->>'key';
+
+  current_snapshot := jsonb_set(
+    jsonb_set(current_snapshot, '{variants}', updated_variants),
+    '{checkedAt}', to_jsonb(p_checked_at)
+  );
+  update public.manto_product_sources
+  set snapshot = current_snapshot
+  where product_id = p_product_id and store_id = p_store_id and manto_product_id = p_manto_product_id;
+
+  return current_snapshot;
+end;
+$$;
+
+revoke all on function public.refresh_manto_stock(uuid, uuid, text, jsonb, timestamptz) from public, anon;
+grant execute on function public.refresh_manto_stock(uuid, uuid, text, jsonb, timestamptz) to authenticated;
+
+notify pgrst, 'reload schema';
+
+-- 20261127124000_editable_supplier_stock.sql
+create table public.variant_supplier_stock (
+  variant_id uuid primary key references public.product_variants(id) on delete cascade,
+  quantity integer check (quantity >= 0)
+);
+
+alter table public.variant_supplier_stock enable row level security;
+revoke all on public.variant_supplier_stock from public, anon, authenticated;
+grant select, insert, update on public.variant_supplier_stock to authenticated;
+
+create policy "staff manage variant supplier stock" on public.variant_supplier_stock
+  for all to authenticated using (exists (
+    select from public.product_variants as variant
+    join public.products as product on product.id = variant.product_id
+    where variant.id = variant_supplier_stock.variant_id and public.is_store_member(product.store_id)
+  ));
+
+insert into public.variant_supplier_stock (variant_id, quantity)
+select variant.id, (snapshot_variant.value->'quantity')::integer
+from public.manto_product_sources as source
+join public.product_variants as variant on variant.product_id = source.product_id
+cross join lateral jsonb_array_elements(source.snapshot->'variants') as snapshot_variant(value)
+where variant.manto_variant_key = snapshot_variant.value->>'key'
+  and case when jsonb_typeof(snapshot_variant.value->'quantity') = 'number' then
+    (snapshot_variant.value->'quantity')::numeric between 0 and 2147483647
+    and (snapshot_variant.value->'quantity')::numeric = trunc((snapshot_variant.value->'quantity')::numeric)
+  else false end
+on conflict (variant_id) do nothing;
+
+create or replace function public.refresh_manto_stock(
+  p_store_id uuid,
+  p_product_id uuid,
+  p_manto_product_id text,
+  p_quantities jsonb,
+  p_checked_at timestamptz
+) returns jsonb
+language plpgsql security invoker strict set search_path = '' as $$
+declare
+  current_snapshot jsonb;
+  updated_variants jsonb;
+begin
+  select source.snapshot into current_snapshot
+  from public.manto_product_sources as source
+  where source.store_id = p_store_id and source.product_id = p_product_id
+    and source.manto_product_id = p_manto_product_id
+  for update;
+
+  if not found or (current_snapshot->>'checkedAt')::timestamptz > p_checked_at then
+    return current_snapshot;
+  end if;
+
+  with quantities as (
+    select key, value
+    from jsonb_each(p_quantities)
+    where case when jsonb_typeof(value) = 'number' then
+      value::numeric between 0 and 2147483647 and value::numeric = trunc(value::numeric)
+    else false end
+  ), updated_supplier_stock as (
+    insert into public.variant_supplier_stock as saved (variant_id, quantity)
+    select variant.id, quantity.value::integer
+    from public.product_variants as variant
+    join quantities as quantity on quantity.key = variant.manto_variant_key
+    where variant.product_id = p_product_id
+    on conflict (variant_id) do update set quantity = excluded.quantity
+    where saved.quantity is distinct from excluded.quantity
+  )
+  select coalesce(jsonb_agg(
+    case when quantity.value is not null then jsonb_set(variant.value, '{quantity}', quantity.value)
+      else variant.value end
+    order by variant.position
+  ), '[]'::jsonb)
+  into updated_variants
+  from jsonb_array_elements(current_snapshot->'variants') with ordinality as variant(value, position)
+  left join quantities as quantity on quantity.key = variant.value->>'key';
+
+  current_snapshot := jsonb_set(
+    jsonb_set(current_snapshot, '{variants}', updated_variants),
+    '{checkedAt}', to_jsonb(p_checked_at)
+  );
+  update public.manto_product_sources
+  set snapshot = current_snapshot
+  where product_id = p_product_id and store_id = p_store_id and manto_product_id = p_manto_product_id;
+
+  return current_snapshot;
+end;
+$$;
+
+create or replace function public.crm_catalog_page(
+  p_store_id uuid, p_page integer, p_page_size integer, p_search text default '',
+  p_filter text default 'all', p_category_id uuid default null
+) returns jsonb language plpgsql stable security definer set search_path = ''
+as $$
+declare search text := lower(btrim(coalesce(p_search, '')));
+begin
+  if not public.is_store_member(p_store_id) then
+    raise insufficient_privilege using message = 'Store staff access required';
+  end if;
+  return (
+    with matches as materialized (
+      select p.id, p.created_at from public.products p
+      where p.store_id = p_store_id
+        and (p_category_id is null or p.category_id = p_category_id or exists (
+          select from public.product_categories c where c.product_id = p.id and c.store_id = p_store_id and c.category_id = p_category_id
+        ))
+        and (search = '' or strpos(lower(p.name), search) > 0 or strpos(lower(p.name_uk), search) > 0
+          or strpos(lower(p.name_en), search) > 0 or exists (
+            select from public.product_variants v where v.product_id = p.id and strpos(lower(v.sku), search) > 0
+          ))
+        and (case p_filter
+          when 'all' then true
+          when 'published' then p.is_active
+          when 'hidden' then not p.is_active
+          when 'stock' then exists (select from public.product_variants v where v.product_id = p.id)
+          when 'low-stock' then exists (select from public.product_variants v where v.product_id = p.id and v.stock_quantity < v.low_stock_threshold)
+          when 'out-of-stock' then exists (select from public.product_variants v where v.product_id = p.id and v.stock_quantity = 0)
+          else false end)
+    ), totals as (select count(*) as matches from matches),
+    paging as (
+      select totals.matches, w.* from totals cross join lateral public.crm_page_window(totals.matches, p_page, p_page_size) w
+    ), page_ids as (
+      select id, created_at from matches order by created_at desc, id desc
+      limit (select page_size from paging) offset (select row_offset from paging)
+    )
+    select jsonb_build_object('total', paging.matches, 'page', paging.page, 'rows', coalesce((
+      select jsonb_agg(to_jsonb(p) || jsonb_build_object(
+        'product_costs', (select to_jsonb(c) from public.product_costs c where c.product_id = p.id),
+        'product_categories', coalesce((select jsonb_agg(jsonb_build_object('category_id', c.category_id))
+          from public.product_categories c where c.product_id = p.id and c.store_id = p_store_id), '[]'::jsonb),
+        'product_images', coalesce((select jsonb_agg(to_jsonb(i) order by i.position, i.id)
+          from public.product_images i where i.product_id = p.id), '[]'::jsonb),
+        'product_variants', coalesce((select jsonb_agg(to_jsonb(v) || jsonb_build_object(
+          'variant_costs', (select to_jsonb(c) from public.variant_costs c where c.variant_id = v.id),
+          'variant_supplier_stock', (select jsonb_build_object('quantity', s.quantity)
+            from public.variant_supplier_stock s where s.variant_id = v.id)
+        ) order by v.position, v.id) from public.product_variants v where v.product_id = p.id), '[]'::jsonb)
+      ) order by p.created_at desc, p.id desc)
+      from page_ids ids join public.products p on p.id = ids.id
+    ), '[]'::jsonb)) from paging
+  );
+end;
+$$;
+
+notify pgrst, 'reload schema';
+
+-- 20261127125000_combine_catalog_stock.sql
+alter table public.variant_supplier_stock
+  add column revision uuid not null default gen_random_uuid();
+
+alter table public.order_items
+  add column supplier_stock_deducted integer not null default 0,
+  add column supplier_stock_revision uuid,
+  add constraint order_items_supplier_stock_check check (
+    supplier_stock_deducted between 0 and quantity
+    and (supplier_stock_deducted = 0) = (supplier_stock_revision is null)
+  );
+
+-- Expose the total through PostgREST without making the supplier table public.
+create function public.catalog_stock_quantity(variant public.product_variants)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select v.stock_quantity::bigint + coalesce(s.quantity, 0)
+  from public.product_variants v
+  join public.products p on p.id = v.product_id
+  left join public.variant_supplier_stock s on s.variant_id = v.id
+  where v.id = variant.id and (p.is_active or public.is_store_member(p.store_id));
+$$;
+revoke all on function public.catalog_stock_quantity(public.product_variants) from public;
+grant execute on function public.catalog_stock_quantity(public.product_variants) to anon, authenticated;
+
+-- A checkout locks both balances and draws from the shop warehouse first.
+create function public.allocate_catalog_stock(p_variant_id uuid, p_quantity integer)
+returns table(deducted boolean, supplier_quantity integer, supplier_revision uuid)
+language plpgsql set search_path = '' as $$
+declare
+  warehouse_quantity integer;
+  supplier public.variant_supplier_stock;
+begin
+  select v.stock_quantity into warehouse_quantity
+  from public.product_variants v where v.id = p_variant_id for no key update;
+  if p_quantity is null or p_quantity <= 0 or not found then
+    return query select false, 0, null::uuid;
+    return;
+  end if;
+
+  select * into supplier
+  from public.variant_supplier_stock s where s.variant_id = p_variant_id for update;
+  if warehouse_quantity::bigint + coalesce(supplier.quantity, 0) < p_quantity then
+    return query select false, 0, null::uuid;
+    return;
+  end if;
+
+  supplier_quantity := greatest(p_quantity - warehouse_quantity, 0);
+  deducted := true;
+  if warehouse_quantity > 0 then
+    update public.product_variants
+    set stock_quantity = warehouse_quantity - least(warehouse_quantity, p_quantity)
+    where id = p_variant_id;
+  end if;
+  if supplier_quantity > 0 then
+    update public.variant_supplier_stock
+    set quantity = supplier.quantity - supplier_quantity where variant_id = p_variant_id;
+    supplier_revision := supplier.revision;
+  end if;
+  return next;
+end;
+$$;
+revoke all on function public.allocate_catalog_stock(uuid, integer) from public, anon, authenticated, service_role;
+
+create or replace function public.quote_catalog_cart(
+  p_store_id uuid, p_items jsonb, p_customer_percent numeric, p_lock_stock boolean
+) returns table(items jsonb, total integer, personal_savings integer)
+language plpgsql set search_path = '' as $$
+begin
+  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'Cart is empty';
+  end if;
+  if exists (
+    select 1 from jsonb_to_recordset(p_items) as item("variantId" uuid, quantity integer)
+    where item."variantId" is null or item.quantity is null or item.quantity not between 1 and 20
+  ) then
+    raise exception 'Invalid cart item';
+  end if;
+
+  if p_lock_stock then
+    perform v.id
+    from public.product_variants v join public.products p on p.id = v.product_id
+    where p.store_id = p_store_id and p.is_active and v.id in (
+      select item."variantId" from jsonb_to_recordset(p_items) as item("variantId" uuid)
+    )
+    order by v.id for no key update of v;
+    perform s.variant_id
+    from public.variant_supplier_stock s
+    join public.product_variants v on v.id = s.variant_id
+    join public.products p on p.id = v.product_id
+    where p.store_id = p_store_id and p.is_active and v.id in (
+      select item."variantId" from jsonb_to_recordset(p_items) as item("variantId" uuid)
+    )
+    order by s.variant_id for update of s;
+  end if;
+
+  return query
+  with requested as (
+    select item."variantId" as variant_id, sum(item.quantity)::integer as quantity
+    from jsonb_to_recordset(p_items) as item("variantId" uuid, quantity integer)
+    group by item."variantId"
+  ), offers as (
+    select p.id as product_id, v.id as variant_id, p.name as product_name, v.name as variant_name,
+      r.quantity, v.is_preorder, v.price as stored_price,
+      v.allow_out_of_stock,
+      stock.quantity >= r.quantity as stock_deducted,
+      greatest(v.price, v.compare_at_price) as regular_price,
+      coalesce(v.discount_percent, p.discount_percent) as catalog_percent,
+      case when v.discount_percent is null then p.stack_customer_discount
+        else v.stack_customer_discount end as allows_stacking
+    from requested r
+    join public.product_variants v on v.id = r.variant_id
+    join public.products p on p.id = v.product_id
+    left join public.variant_supplier_stock s on s.variant_id = v.id
+    cross join lateral (select v.stock_quantity::bigint + coalesce(s.quantity, 0) as quantity) stock
+    where p.store_id = p_store_id and p.is_active
+      and r.quantity <= 20
+      and (stock.quantity >= r.quantity
+        or (stock.quantity = 0 and v.allow_out_of_stock))
+  ), catalog_prices as (
+    select offers.*, case when catalog_percent is null then stored_price
+      else round(regular_price * (1 - catalog_percent / 100))::integer end as catalog_price
+    from offers
+  ), final_prices as (
+    select catalog_prices.*, case
+      when allows_stacking or (coalesce(catalog_percent, 0) = 0 and catalog_price = regular_price)
+        then round(catalog_price * (1 - coalesce(p_customer_percent, 0) / 100))::integer
+      else catalog_price end as unit_price
+    from catalog_prices
+  ), lines as (
+    select product_id, variant_id, product_name, variant_name, quantity, is_preorder, allow_out_of_stock, stock_deducted, unit_price,
+      case when regular_price > unit_price then regular_price end as compare_at_price,
+      unit_price * quantity as line_total,
+      (catalog_price - unit_price) * quantity as customer_savings
+    from final_prices
+  )
+  select jsonb_agg(to_jsonb(lines) - 'customer_savings' order by variant_id),
+    sum(line_total)::integer, sum(customer_savings)::integer
+  from lines
+  having count(*) = (select count(*) from requested);
+  if not found then
+    raise sqlstate 'PT409' using message = 'A product is no longer available in the requested quantity.';
+  end if;
+end;
+$$;
+
+CREATE OR REPLACE FUNCTION public.create_priced_catalog_order(p_provider text, p_user_id uuid, p_store_id uuid, p_items jsonb, p_customer_name text, p_customer_email text, p_customer_phone text, p_delivery_city text, p_delivery_address text, p_note text, p_delivery_city_ref text, p_delivery_address_ref text, p_delivery_service_type text, p_monobank_test_mode boolean, p_discount public.customer_discounts, p_expected_total integer)
+ RETURNS public.orders
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  created_order public.orders;
+  line public.order_items;
+  quote record;
+  allocation record;
+  method_enabled boolean;
+  monobank_mode boolean;
+  shared_test_mode boolean;
+  test_mode boolean;
+  free_order boolean;
+begin
+  if p_provider is null or p_provider not in ('CASH_ON_DELIVERY', 'LIQPAY', 'MONOBANK') then
+    raise exception 'Invalid payment method';
+  end if;
+  select case p_provider when 'CASH_ON_DELIVERY' then pm.cash_on_delivery
+      when 'LIQPAY' then pm.liqpay when 'MONOBANK' then pm.monobank end,
+    pm.monobank_test_mode, pm.payment_test_mode
+  into method_enabled, monobank_mode, shared_test_mode
+  from public.store_payment_methods pm where pm.store_id = p_store_id;
+
+  test_mode := p_provider <> 'CASH_ON_DELIVERY' and coalesce(shared_test_mode,
+    case p_provider when 'MONOBANK' then monobank_mode when 'LIQPAY' then p_monobank_test_mode end, false);
+  if coalesce(p_monobank_test_mode, false) is distinct from test_mode
+    or (p_monobank_test_mode is null and shared_test_mode is not null) then
+    raise sqlstate 'PT409' using message = 'Payment settings changed. Please try again.';
+  end if;
+
+  select * into quote from public.quote_catalog_cart(p_store_id, p_items, p_discount.percent, true);
+  if p_expected_total is not null and p_expected_total is distinct from quote.total then
+    raise sqlstate 'PT409' using message = 'Cart prices changed. Review your cart and try again.';
+  end if;
+  free_order := p_provider = 'CASH_ON_DELIVERY' and quote.total = 0;
+  if not free_order and not coalesce(method_enabled, true) then
+    raise sqlstate 'PT409' using message = 'This payment method is no longer available.';
+  end if;
+
+  insert into public.orders (
+    store_id, user_id, customer_name, customer_email, customer_phone,
+    delivery_city, delivery_address, note, total_price, currency,
+    delivery_city_ref, delivery_address_ref, delivery_service_type, payment_method,
+    monobank_test_mode, payment_test_mode, status, payment_status,
+    customer_discount_id, customer_discount_percent, customer_discount_amount
+  )
+  select p_store_id, p_user_id, trim(p_customer_name), lower(trim(p_customer_email)), trim(p_customer_phone),
+    trim(p_delivery_city), trim(p_delivery_address), coalesce(trim(p_note), ''), quote.total, s.currency,
+    nullif(trim(p_delivery_city_ref), ''), nullif(trim(p_delivery_address_ref), ''),
+    case when p_delivery_service_type in ('WarehouseWarehouse', 'WarehousePostomat') then p_delivery_service_type end,
+    case when p_provider = 'CASH_ON_DELIVERY' and not free_order then 'CASH_ON_DELIVERY' else 'ONLINE' end,
+    p_provider = 'MONOBANK' and test_mode,
+    case when p_provider = 'LIQPAY' and p_monobank_test_mode is null then null else test_mode end,
+    case when free_order then 'PAID'::public.order_status else 'PENDING'::public.order_status end,
+    case when free_order then 'PAID'::public.payment_status else 'PENDING'::public.payment_status end,
+    case when quote.personal_savings > 0 then p_discount.id end,
+    case when quote.personal_savings > 0 then p_discount.percent else 0 end,
+    quote.personal_savings
+  from public.shop_settings s where s.id = p_store_id
+  returning * into created_order;
+
+  for line in select * from jsonb_populate_recordset(null::public.order_items, quote.items) order by variant_id loop
+    select * into allocation from public.allocate_catalog_stock(line.variant_id, line.quantity);
+    insert into public.order_items (
+      order_id, product_id, variant_id, product_name, variant_name, quantity,
+      unit_price, compare_at_price, line_total, is_preorder, stock_deducted, supplier_stock_deducted, supplier_stock_revision
+    ) values (
+      created_order.id, line.product_id, line.variant_id, line.product_name, line.variant_name, line.quantity,
+      line.unit_price, line.compare_at_price, line.line_total, line.is_preorder, allocation.deducted,
+      allocation.supplier_quantity, allocation.supplier_revision
+    );
+  end loop;
+
+  if p_user_id is not null then
+    update public.order_events
+    set author_id = p_user_id
+    where order_id = created_order.id and kind = 'status' and new_value = created_order.status::text
+      and created_at = transaction_timestamp() and author_id is null;
+  end if;
+  return created_order;
+end;
+$function$;
+
+create or replace function public.create_crm_order(
+  p_store_id uuid, p_request_id uuid, p_items jsonb, p_customer jsonb,
+  p_delivery jsonb, p_note text, p_expected_total integer
+) returns public.orders
+language plpgsql security definer set search_path = '' as $$
+declare
+  created_order public.orders;
+  quote record;
+  buyer_name text := btrim(coalesce(p_customer->>'name', ''));
+  buyer_phone text := btrim(coalesce(p_customer->>'phone', ''));
+  buyer_email text := lower(btrim(coalesce(p_customer->>'email', '')));
+  city_name text := btrim(coalesce(p_delivery->>'city', ''));
+  address_name text := btrim(coalesce(p_delivery->>'address', ''));
+  city_ref text := nullif(btrim(p_delivery->>'cityRef'), '');
+  address_ref text := nullif(btrim(p_delivery->>'addressRef'), '');
+  service_type text := p_delivery->>'serviceType';
+  order_note text := btrim(coalesce(p_note, ''));
+begin
+  if not public.is_store_member(p_store_id) then
+    raise insufficient_privilege using message = 'Manager access required';
+  end if;
+  if p_request_id is null then
+    raise invalid_parameter_value using message = 'Invalid order request.';
+  end if;
+
+  -- Reuse the order ID on retries, including after a lost response.
+  perform pg_advisory_xact_lock(hashtextextended(p_request_id::text, 0));
+  select * into created_order from public.orders
+  where id = p_request_id and store_id = p_store_id;
+  if found then return created_order; end if;
+
+  if buyer_name = '' or length(buyer_name) > 200
+    or buyer_phone !~ '^\+[1-9][0-9]{7,14}$' or length(buyer_email) > 254 then
+    raise invalid_parameter_value using message = 'Enter a valid customer name and phone number.';
+  end if;
+  if city_name = '' or address_name = '' or length(city_name) > 200 or length(address_name) > 500 then
+    raise invalid_parameter_value using message = 'Enter the city and delivery address.';
+  end if;
+  if (city_ref is null) <> (address_ref is null)
+    or (city_ref is not null and coalesce(service_type, '') not in ('WarehouseWarehouse', 'WarehousePostomat')) then
+    raise invalid_parameter_value using message = 'Choose a city and Nova Poshta branch';
+  end if;
+  if length(order_note) > 2000 then
+    raise invalid_parameter_value using message = 'The order note is too long.';
+  end if;
+
+  select * into quote from public.quote_catalog_cart(p_store_id, p_items, null, true);
+  if p_expected_total is distinct from quote.total then
+    raise sqlstate 'PT409' using message = 'Order prices changed. Review the total and try again.';
+  end if;
+
+  insert into public.orders (
+    id, store_id, customer_name, customer_phone, customer_email, delivery_city, delivery_address,
+    delivery_city_ref, delivery_address_ref, delivery_service_type, note, total_price, currency,
+    payment_method, payment_test_mode, status, payment_status
+  )
+  select p_request_id, s.id, buyer_name, buyer_phone, buyer_email, city_name, address_name,
+    city_ref, address_ref, case when city_ref is not null then service_type end, order_note, quote.total, s.currency,
+    'CASH_ON_DELIVERY', false,
+    case when quote.total = 0 then 'PAID'::public.order_status else 'PENDING'::public.order_status end,
+    case when quote.total = 0 then 'PAID'::public.payment_status else 'PENDING'::public.payment_status end
+  from public.shop_settings s where s.id = p_store_id
+  returning * into created_order;
+
+  insert into public.order_items (
+    order_id, product_id, variant_id, product_name, variant_name, quantity,
+    unit_price, compare_at_price, line_total, is_preorder, stock_deducted,
+    supplier_stock_deducted, supplier_stock_revision
+  )
+  select created_order.id, line.product_id, line.variant_id, line.product_name, line.variant_name, line.quantity,
+    line.unit_price, line.compare_at_price, line.line_total, line.is_preorder, allocation.deducted,
+    allocation.supplier_quantity, allocation.supplier_revision
+  from jsonb_populate_recordset(null::public.order_items, quote.items) as line
+  cross join lateral public.allocate_catalog_stock(line.variant_id, line.quantity) as allocation;
+
+  return created_order;
+end;
+$$;
+
+CREATE OR REPLACE FUNCTION public.confirm_online_checkout(p_provider text, p_reference text, p_amount integer, p_currency text, p_payment_id text, p_callback jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_attempt public.online_checkouts;
+  v_item record;
+  v_preorder boolean;
+  allocation record;
+begin
+  select * into v_attempt from public.online_checkouts
+  where provider = p_provider and provider_order_id = p_reference for update;
+  if not found then raise exception 'Payment attempt not found'; end if;
+  if v_attempt.total_price is distinct from p_amount or v_attempt.currency is distinct from p_currency then
+    raise exception 'Payment amount or currency mismatch';
+  end if;
+  if v_attempt.status = 'PAID' then return; end if;
+
+  insert into public.orders (
+    id, store_id, user_id, receipt_code, status, payment_status, payment_method,
+    customer_name, customer_email, customer_phone, delivery_city, delivery_address, note,
+    total_price, currency, delivery_city_ref, delivery_address_ref, delivery_service_type,
+    monobank_test_mode, payment_test_mode
+  ) values (
+    v_attempt.id, v_attempt.store_id, v_attempt.user_id, v_attempt.receipt_code, 'PAID', 'PAID', 'ONLINE',
+    trim(v_attempt.checkout->>'name'), lower(trim(coalesce(v_attempt.checkout->>'email', ''))),
+    trim(v_attempt.checkout->>'phone'), trim(v_attempt.checkout->>'city'), trim(v_attempt.checkout->>'address'),
+    trim(coalesce(v_attempt.checkout->>'note', '')), v_attempt.total_price, v_attempt.currency,
+    nullif(trim(v_attempt.checkout->>'cityRef'), ''), nullif(trim(v_attempt.checkout->>'addressRef'), ''),
+    case when v_attempt.checkout->>'deliveryServiceType' in ('WarehouseWarehouse', 'WarehousePostomat')
+      then v_attempt.checkout->>'deliveryServiceType' end,
+    p_provider = 'MONOBANK' and v_attempt.test_mode, v_attempt.test_mode
+  );
+
+  for v_item in
+    select line.*, (entry.data->>'allow_out_of_stock')::boolean as allow_out_of_stock
+    from jsonb_array_elements(v_attempt.items) as entry(data)
+    cross join lateral jsonb_populate_record(null::public.order_items, entry.data) as line
+    order by line.variant_id
+  loop
+    -- Honor invoices already issued before pre-orders began counting stock.
+    v_preorder := v_item.is_preorder;
+    select * into allocation from public.allocate_catalog_stock(
+      case when not v_preorder or v_attempt.track_preorder_stock then v_item.variant_id end, v_item.quantity
+    );
+    -- Record the paid order for fulfillment even if stock ran out during payment.
+    v_preorder := v_preorder or (not allocation.deducted and not coalesce(v_item.allow_out_of_stock, false));
+    insert into public.order_items (
+      order_id, product_id, variant_id, product_name, variant_name, quantity,
+      unit_price, compare_at_price, line_total, is_preorder, stock_deducted, supplier_stock_deducted, supplier_stock_revision
+    ) values (
+      v_attempt.id,
+      (select id from public.products where id = v_item.product_id for key share),
+      (select id from public.product_variants where id = v_item.variant_id for key share),
+      v_item.product_name, v_item.variant_name, v_item.quantity,
+      v_item.unit_price, v_item.compare_at_price, v_item.line_total, v_preorder, allocation.deducted,
+      allocation.supplier_quantity, allocation.supplier_revision
+    );
+  end loop;
+
+
+  insert into public.payments (order_id, provider, provider_order_id, provider_payment_id, status, raw_callback)
+  values (v_attempt.id, p_provider, p_reference, p_payment_id, 'PAID', p_callback);
+  update public.online_checkouts set status = 'PAID', checkout = null, items = null where id = v_attempt.id;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.release_order_fulfillment_stock(p_order_ids uuid[])
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare
+  released record;
+  procured_credit bigint := 0;
+begin
+  for released in
+    select i.variant_id, i.supplier_stock_revision,
+      sum(greatest(i.quantity - returned.quantity, 0) - allocation.to_supplier) as warehouse_quantity,
+      sum(allocation.to_supplier) as supplier_quantity,
+      sum(greatest(i.supplier_stock_deducted - returned.quantity - allocation.to_supplier, 0)) as procured_quantity
+    from public.order_items i
+    join public.orders o on o.id = i.order_id
+    cross join lateral (
+      select coalesce(sum(r.quantity), 0) as quantity from public.item_returns r
+      where r.item_id = i.id and r.restock and r.status in ('received', 'completed')
+    ) returned
+    -- Before procurement begins, put unused allocations back with the supplier.
+    -- After that, a cancelled allocation is handled as a physical return.
+    cross join lateral (
+      select case when i.supplier_stock_deducted > returned.quantity
+        and o.status in ('PENDING', 'IN_PROGRESS') and not o.shipment_was_dispatched
+        and (o.reopened_procurement_progressed is false or not exists (
+          select from public.order_events e where e.order_id = o.id and e.kind = 'status'
+            and e.new_value in ('WAITING_FOR_STOCK', 'PREPARING_SHIPMENT', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED')
+        ))
+        then i.supplier_stock_deducted - returned.quantity else 0 end as to_supplier
+    ) allocation
+    where i.order_id = any(p_order_ids)
+      and coalesce(i.stock_deducted, not i.is_preorder) and i.variant_id is not null
+    group by i.variant_id, i.supplier_stock_revision order by i.variant_id, i.supplier_stock_revision
+  loop
+    perform v.id from public.product_variants v where v.id = released.variant_id for no key update;
+    if released.warehouse_quantity > 0 then
+      update public.product_variants v set stock_quantity = (v.stock_quantity + released.warehouse_quantity)::integer
+      where v.id = released.variant_id;
+    end if;
+    if released.supplier_quantity > 0 then
+      -- A newer supplier count supersedes earlier allocations.
+      update public.variant_supplier_stock s set quantity = (s.quantity + released.supplier_quantity)::integer
+      where s.variant_id = released.variant_id and s.revision = released.supplier_stock_revision;
+    end if;
+    procured_credit := procured_credit + released.procured_quantity;
+  end loop;
+  if procured_credit > 0 then
+    perform set_config('tatami.procurement_credit',
+      (coalesce(nullif(current_setting('tatami.procurement_credit', true), ''), '0')::bigint + procured_credit)::text, true);
+  end if;
+
+  -- A return may already have been opened before the cancellation. Whoever
+  -- confirms receipt next can complete it without posting the stock twice.
+  update public.item_returns r set restock = false
+  from public.order_items i, public.orders o
+  where r.item_id = i.id and o.id = i.order_id and i.order_id = any(p_order_ids)
+    and coalesce(i.stock_deducted, not i.is_preorder) and r.status = 'requested' and r.restock;
+  update public.order_items i
+  set stock_deducted = false, supplier_stock_deducted = 0, supplier_stock_revision = null
+  from public.orders o
+  where o.id = i.order_id and i.order_id = any(p_order_ids)
+    and coalesce(i.stock_deducted, not i.is_preorder);
+  update public.orders set cancel_stock_pending = false
+  where id = any(p_order_ids) and cancel_stock_pending;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.cancel_customer_reservation(p_order_id uuid, p_user_id uuid, p_operation uuid, p_provider_order_id text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_order public.orders;
+  v_payment public.payments;
+begin
+  select * into v_order from public.orders where id = p_order_id and user_id = p_user_id for update;
+  if not found or v_order.status <> 'PENDING' or v_order.payment_method <> 'ONLINE'
+      or v_order.payment_status not in ('PENDING', 'FAILED') then
+    raise sqlstate 'PT409' using message = 'This reservation is no longer awaiting payment.';
+  end if;
+
+  select * into v_payment from public.payments where order_id = p_order_id for update;
+  if not found or v_payment.status not in ('PENDING', 'FAILED')
+      or v_payment.provider_order_id is distinct from p_provider_order_id
+      or v_payment.checkout_operation is distinct from p_operation or p_operation is null
+      or v_payment.checkout_operation_until <= now() then
+    raise sqlstate 'PT409' using message = 'This reservation is no longer awaiting payment.';
+  end if;
+
+  perform public.release_order_fulfillment_stock(array[p_order_id]);
+
+  update public.orders set status = 'CANCELLED_BY_USER', payment_status = 'FAILED' where id = p_order_id;
+  update public.payments set status = 'FAILED', checkout_url = null,
+    checkout_operation = null, checkout_operation_until = null where id = v_payment.id;
+  update public.order_events
+  set author_id = p_user_id
+  where order_id = p_order_id and kind = 'status' and new_value = 'CANCELLED_BY_USER'
+    and created_at = transaction_timestamp() and author_id is null;
+end;
+$function$;
+
+create or replace function public.split_order_items(p_order_id uuid, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  source public.orders;
+  created public.orders;
+  source_store uuid;
+  origin_id uuid;
+  line record;
+  inserted_item uuid;
+  source_quantity bigint;
+  moved_quantity bigint;
+  source_total bigint;
+  moved_total integer;
+  moved_line_total integer;
+  moved_supplier_quantity integer;
+  value_basis bigint;
+  moved_basis bigint;
+  moved_discount integer;
+  saved_cost integer;
+  source_item_cost bigint;
+  moved_item_cost bigint;
+  moved_cost integer;
+begin
+  select store_id into source_store from public.orders where id = p_order_id;
+  if source_store is null or not coalesce(public.is_store_member(source_store), false) then
+    raise insufficient_privilege using message = 'Store staff access required';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('order-merge:' || source_store::text, 0));
+  select * into source from public.orders where id = p_order_id and store_id = source_store for update;
+  if not found then raise exception 'Order not found'; end if;
+
+  if source.status not in ('IN_PROGRESS', 'WAITING_FOR_STOCK', 'PREPARING_SHIPMENT') or source.shipment_was_dispatched then
+    raise sqlstate 'PT409' using message = 'Only orders that have not been shipped can be split.';
+  end if;
+  if source.nova_poshta_ttn is not null or source.nova_poshta_document_ref is not null then
+    raise sqlstate 'PT409' using message = 'Unlink the TTN before splitting the order.';
+  end if;
+  if exists (select from public.order_ttn_reservations where order_id = source.id) then
+    raise sqlstate 'PT409' using message = 'Resolve the TTN attempt before splitting the order.';
+  end if;
+  if exists (select from public.order_merge_members where order_id = source.id or root_id = source.id) then
+    raise sqlstate 'PT409' using message = 'Combined shipments cannot be split into separate orders here.';
+  end if;
+  if source.payment_status <> 'PAID' and (source.payment_method <> 'CASH_ON_DELIVERY' or source.payment_status <> 'PENDING') then
+    raise sqlstate 'PT409' using message = 'Only paid orders and unpaid cash-on-delivery orders can be split.';
+  end if;
+  if exists (select from public.item_returns where order_id = source.id)
+    or exists (select from public.order_returns where order_id = source.id)
+    or exists (select from public.order_cancellation_refunds where order_id = source.id) then
+    raise sqlstate 'PT409' using message = 'An order with a return or refund cannot be split.';
+  end if;
+  if coalesce(jsonb_typeof(p_items), '') <> 'array' then
+    raise exception 'Choose the items and quantities to move.';
+  end if;
+  if jsonb_array_length(p_items) = 0 then raise exception 'Choose the items and quantities to move.'; end if;
+
+  perform 1 from public.order_items where order_id = source.id order by id for update;
+  if (
+    select count(distinct r.item_id) <> count(*) or coalesce(bool_or(
+      i.id is null or r.quantity is null or r.quantity < 1 or r.quantity > i.quantity
+      or r.expected_quantity is distinct from i.quantity or r.expected_line_total is distinct from i.line_total
+    ), true)
+    from jsonb_to_recordset(p_items) as r(item_id uuid, quantity integer, expected_quantity integer, expected_line_total integer)
+    left join public.order_items i on i.id = r.item_id and i.order_id = source.id
+  ) then
+    raise sqlstate 'PT409' using message = 'The selected items have changed. Refresh the order and try again.';
+  end if;
+
+  select sum(i.quantity), sum(i.line_total), sum(i.quantity::bigint * greatest(i.unit_price, i.compare_at_price)),
+    case when bool_and(c.unit_cost is not null) then sum(i.quantity::bigint * c.unit_cost) end
+  into source_quantity, source_total, value_basis, source_item_cost
+  from public.order_items i left join public.order_item_costs c on c.item_id = i.id
+  where i.order_id = source.id;
+  select sum(r.quantity), sum(round(i.line_total::numeric * r.quantity / i.quantity))::integer,
+    sum(r.quantity::bigint * greatest(i.unit_price, i.compare_at_price)),
+    case when bool_and(c.unit_cost is not null) then sum(r.quantity::bigint * c.unit_cost) end
+  into moved_quantity, moved_total, moved_basis, moved_item_cost
+  from jsonb_to_recordset(p_items) as r(item_id uuid, quantity integer)
+  join public.order_items i on i.id = r.item_id and i.order_id = source.id
+  left join public.order_item_costs c on c.item_id = i.id;
+
+  if moved_quantity is null or moved_quantity >= source_quantity then
+    raise exception 'Leave at least one item in the original order.';
+  end if;
+  if source_total is distinct from source.total_price::bigint then
+    raise sqlstate 'PT409' using message = 'The order total does not match its items. It cannot be split.';
+  end if;
+  -- Historical lines already include discounts. Only the order-level summary is allocated proportionally.
+  moved_discount := round(source.customer_discount_amount::numeric
+    * case when value_basis > 0 then moved_basis::numeric / value_basis else moved_quantity::numeric / source_quantity end);
+  select cost_amount into saved_cost from public.order_financials where order_id = source.id for update;
+  if saved_cost is not null then
+    moved_cost := round(saved_cost::numeric * case
+      when source_item_cost > 0 then moved_item_cost::numeric / source_item_cost
+      when value_basis > 0 then moved_basis::numeric / value_basis
+      else moved_quantity::numeric / source_quantity end);
+  end if;
+
+  origin_id := coalesce(source.split_origin_id, source.id);
+  insert into public.orders (
+    store_id, user_id, crm_customer_id, status, payment_status, payment_method, customer_name, customer_email,
+    customer_phone, delivery_city, delivery_address, delivery_city_ref, delivery_address_ref, delivery_service_type,
+    note, total_price, currency, created_at, monobank_test_mode, payment_test_mode,
+    customer_discount_id, customer_discount_percent, customer_discount_amount, reopened_procurement_progressed, split_origin_id
+  ) values (
+    source.store_id, source.user_id, source.crm_customer_id, source.status, source.payment_status, source.payment_method,
+    source.customer_name, source.customer_email, source.customer_phone, source.delivery_city, source.delivery_address,
+    source.delivery_city_ref, source.delivery_address_ref, source.delivery_service_type, source.note, moved_total,
+    source.currency, source.created_at, source.monobank_test_mode, source.payment_test_mode,
+    source.customer_discount_id, source.customer_discount_percent, moved_discount, source.reopened_procurement_progressed, origin_id
+  ) returning * into created;
+  -- Identity lookup on insert must not detach an existing CRM customer link.
+  if created.crm_customer_id is distinct from source.crm_customer_id then
+    update public.orders set crm_customer_id = source.crm_customer_id where id = created.id;
+  end if;
+
+  for line in
+    select i.*, r.quantity as move_quantity, c.unit_cost
+    from jsonb_to_recordset(p_items) as r(item_id uuid, quantity integer)
+    join public.order_items i on i.id = r.item_id and i.order_id = source.id
+    left join public.order_item_costs c on c.item_id = i.id
+    order by i.id
+  loop
+    if line.move_quantity = line.quantity then
+      update public.order_items set order_id = created.id where id = line.id;
+    else
+      moved_line_total := round(line.line_total::numeric * line.move_quantity / line.quantity);
+      moved_supplier_quantity := least(line.supplier_stock_deducted, line.move_quantity);
+      update public.order_items set quantity = line.quantity - line.move_quantity,
+        line_total = line.line_total - moved_line_total,
+        supplier_stock_deducted = line.supplier_stock_deducted - moved_supplier_quantity,
+        supplier_stock_revision = case when line.supplier_stock_deducted > moved_supplier_quantity then line.supplier_stock_revision end
+      where id = line.id;
+      insert into public.order_items (
+        order_id, product_id, variant_id, product_name, variant_name, quantity, unit_price, compare_at_price,
+        line_total, is_preorder, stock_deducted, supplier_stock_deducted, supplier_stock_revision
+      ) values (
+        created.id, line.product_id, line.variant_id, line.product_name, line.variant_name, line.move_quantity,
+        line.unit_price, line.compare_at_price, moved_line_total, line.is_preorder, line.stock_deducted,
+        moved_supplier_quantity, case when moved_supplier_quantity > 0 then line.supplier_stock_revision end
+      ) returning id into inserted_item;
+      -- Inserts normally snapshot current catalog data. The split keeps the original snapshots.
+      update public.order_items set weight_grams = line.weight_grams, procurement_restocked = line.procurement_restocked
+        where id = inserted_item;
+      insert into public.order_item_costs(item_id, unit_cost) values (inserted_item, line.unit_cost)
+        on conflict (item_id) do update set unit_cost = excluded.unit_cost;
+    end if;
+  end loop;
+
+  update public.orders set total_price = total_price - moved_total,
+    customer_discount_amount = customer_discount_amount - moved_discount, split_origin_id = origin_id
+    where id = source.id;
+  if saved_cost is not null then
+    update public.order_financials set cost_amount = saved_cost - moved_cost, updated_at = now()
+      where order_id = source.id;
+    insert into public.order_financials(order_id, cost_amount) values (created.id, moved_cost);
+  else
+    insert into public.order_financials(order_id, cost_amount)
+    select i.order_id, sum(i.quantity::bigint * c.unit_cost)::integer
+    from public.order_items i left join public.order_item_costs c on c.item_id = i.id
+    where i.order_id in (source.id, created.id)
+    group by i.order_id having bool_and(c.unit_cost is not null)
+    on conflict (order_id) do nothing;
+  end if;
+
+  insert into public.order_events(order_id, kind, new_value, author_id) values
+    (source.id, 'split_order', '#' || created.receipt_code, auth.uid()),
+    (created.id, 'split_from', '#' || source.receipt_code, auth.uid());
+  return jsonb_build_object('order_id', created.id, 'receipt_code', created.receipt_code);
+end;
+$$;
+
+create or replace function public.storefront_product_payload(p_product_id uuid)
+returns jsonb language sql stable set search_path = ''
+as $$
+  select to_jsonb(p) || jsonb_build_object(
+    'categories', (select to_jsonb(c) from public.categories c where c.id = p.category_id and c.store_id = p.store_id),
+    'product_categories', coalesce((
+      select jsonb_agg(jsonb_build_object('categories', to_jsonb(c)))
+      from public.product_categories link join public.categories c on c.id = link.category_id and c.store_id = link.store_id
+      where link.product_id = p.id and link.store_id = p.store_id
+    ), '[]'::jsonb),
+    'product_images', coalesce((select jsonb_agg(jsonb_build_object('public_url', i.public_url, 'position', i.position) order by i.position, i.id)
+      from public.product_images i where i.product_id = p.id), '[]'::jsonb),
+    'product_variants', coalesce((select jsonb_agg(
+      to_jsonb(v) || jsonb_build_object('catalog_stock_quantity', public.catalog_stock_quantity(v))
+      order by v.position, v.id)
+      from public.product_variants v where v.product_id = p.id), '[]'::jsonb)
+  )
+  from public.products p where p.id = p_product_id and p.is_active;
+$$;
+
+create or replace function public.crm_catalog_page(
+  p_store_id uuid, p_page integer, p_page_size integer, p_search text default '',
+  p_filter text default 'all', p_category_id uuid default null
+) returns jsonb language plpgsql stable security definer set search_path = ''
+as $$
+declare search text := lower(btrim(coalesce(p_search, '')));
+begin
+  if not public.is_store_member(p_store_id) then
+    raise insufficient_privilege using message = 'Store staff access required';
+  end if;
+  return (
+    with matches as materialized (
+      select p.id, p.created_at from public.products p
+      where p.store_id = p_store_id
+        and (p_category_id is null or p.category_id = p_category_id or exists (
+          select from public.product_categories c where c.product_id = p.id and c.store_id = p_store_id and c.category_id = p_category_id
+        ))
+        and (search = '' or strpos(lower(p.name), search) > 0 or strpos(lower(p.name_uk), search) > 0
+          or strpos(lower(p.name_en), search) > 0 or exists (
+            select from public.product_variants v where v.product_id = p.id and strpos(lower(v.sku), search) > 0
+          ))
+        and (case p_filter
+          when 'all' then true
+          when 'published' then p.is_active
+          when 'hidden' then not p.is_active
+          when 'stock' then exists (select from public.product_variants v where v.product_id = p.id)
+          when 'low-stock' then exists (select from public.product_variants v where v.product_id = p.id and v.stock_quantity::bigint + coalesce((select s.quantity from public.variant_supplier_stock s where s.variant_id = v.id), 0) < v.low_stock_threshold)
+          when 'out-of-stock' then exists (select from public.product_variants v where v.product_id = p.id and v.stock_quantity = 0 and not exists (
+            select from public.variant_supplier_stock s where s.variant_id = v.id and s.quantity > 0
+          ))
+          else false end)
+    ), totals as (select count(*) as matches from matches),
+    paging as (
+      select totals.matches, w.* from totals cross join lateral public.crm_page_window(totals.matches, p_page, p_page_size) w
+    ), page_ids as (
+      select id, created_at from matches order by created_at desc, id desc
+      limit (select page_size from paging) offset (select row_offset from paging)
+    )
+    select jsonb_build_object('total', paging.matches, 'page', paging.page, 'rows', coalesce((
+      select jsonb_agg(to_jsonb(p) || jsonb_build_object(
+        'product_costs', (select to_jsonb(c) from public.product_costs c where c.product_id = p.id),
+        'product_categories', coalesce((select jsonb_agg(jsonb_build_object('category_id', c.category_id))
+          from public.product_categories c where c.product_id = p.id and c.store_id = p_store_id), '[]'::jsonb),
+        'product_images', coalesce((select jsonb_agg(to_jsonb(i) order by i.position, i.id)
+          from public.product_images i where i.product_id = p.id), '[]'::jsonb),
+        'product_variants', coalesce((select jsonb_agg(to_jsonb(v) || jsonb_build_object(
+          'variant_costs', (select to_jsonb(c) from public.variant_costs c where c.variant_id = v.id),
+          'variant_supplier_stock', (select jsonb_build_object('quantity', s.quantity)
+            from public.variant_supplier_stock s where s.variant_id = v.id)
+        ) order by v.position, v.id) from public.product_variants v where v.product_id = p.id), '[]'::jsonb)
+      ) order by p.created_at desc, p.id desc)
+      from page_ids ids join public.products p on p.id = ids.id
+    ), '[]'::jsonb)) from paging
+  );
+end;
+$$;
+
+create or replace function public.refresh_manto_stock(
+  p_store_id uuid,
+  p_product_id uuid,
+  p_manto_product_id text,
+  p_quantities jsonb,
+  p_checked_at timestamptz
+) returns jsonb
+language plpgsql security invoker strict set search_path = '' as $$
+declare
+  current_snapshot jsonb;
+  updated_variants jsonb;
+begin
+  select source.snapshot into current_snapshot
+  from public.manto_product_sources as source
+  where source.store_id = p_store_id and source.product_id = p_product_id
+    and source.manto_product_id = p_manto_product_id
+  for update;
+
+  if not found or (current_snapshot->>'checkedAt')::timestamptz > p_checked_at then
+    return current_snapshot;
+  end if;
+
+  with quantities as (
+    select key, value
+    from jsonb_each(p_quantities)
+    where case when jsonb_typeof(value) = 'number' then
+      value::numeric between 0 and 2147483647 and value::numeric = trunc(value::numeric)
+    else false end
+  ), updated_supplier_stock as (
+    insert into public.variant_supplier_stock (variant_id, quantity)
+    select variant.id, quantity.value::integer
+    from public.product_variants as variant
+    join quantities as quantity on quantity.key = variant.manto_variant_key
+    where variant.product_id = p_product_id
+    order by variant.id
+    on conflict (variant_id) do update set quantity = excluded.quantity, revision = excluded.revision
+  )
+  select coalesce(jsonb_agg(
+    case when quantity.value is not null then jsonb_set(variant.value, '{quantity}', quantity.value)
+      else variant.value end
+    order by variant.position
+  ), '[]'::jsonb)
+  into updated_variants
+  from jsonb_array_elements(current_snapshot->'variants') with ordinality as variant(value, position)
+  left join quantities as quantity on quantity.key = variant.value->>'key';
+
+  current_snapshot := jsonb_set(
+    jsonb_set(current_snapshot, '{variants}', updated_variants),
+    '{checkedAt}', to_jsonb(p_checked_at)
+  );
+  update public.manto_product_sources
+  set snapshot = current_snapshot
+  where product_id = p_product_id and store_id = p_store_id and manto_product_id = p_manto_product_id;
+
+  return current_snapshot;
+end;
+$$;
+
+create or replace function public.subscribe_restock(p_variant uuid, p_subscribe boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  candidate public.product_variants;
+begin
+  if auth.uid() is null then raise exception 'Sign in required'; end if;
+  if not p_subscribe then
+    delete from public.restock_subscriptions where user_id = auth.uid() and variant_id = p_variant;
+    return;
+  end if;
+  select v.* into candidate
+  from public.product_variants v join public.products p on p.id = v.product_id
+  where v.id = p_variant and p.is_active for no key update of v;
+  if not found or candidate.allow_out_of_stock then
+    raise exception 'Variant is already available or unavailable for subscription';
+  end if;
+  perform s.variant_id from public.variant_supplier_stock s where s.variant_id = p_variant for share;
+  if public.catalog_stock_quantity(candidate) > 0 then
+    raise exception 'Variant is already available or unavailable for subscription';
+  end if;
+  insert into public.restock_subscriptions(user_id, variant_id) values (auth.uid(), p_variant)
+  on conflict (user_id, variant_id) do update set notified_at = null;
+end;
+$$;
+
+create or replace function public.notify_restock() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select from public.variant_supplier_stock s where s.variant_id = new.id and s.quantity > 0) then
+    update public.restock_subscriptions set notified_at = now() where variant_id = new.id and notified_at is null;
+  end if;
+  return new;
+end;
+$$;
+
+create function public.notify_supplier_restock() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.quantity > 0 and (tg_op = 'INSERT' or coalesce(old.quantity, 0) = 0) then
+    update public.restock_subscriptions s set notified_at = now()
+    where s.variant_id = new.variant_id and s.notified_at is null and exists (
+      select from public.product_variants v join public.products p on p.id = v.product_id
+      where v.id = new.variant_id and v.stock_quantity = 0 and p.is_active
+    );
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.notify_supplier_restock() from public, anon, authenticated;
+create trigger notify_supplier_restock
+after insert or update of quantity on public.variant_supplier_stock
+for each row execute function public.notify_supplier_restock();
+
+notify pgrst, 'reload schema';
+
+-- 20261127130000_storefront_default_language.sql
+alter table public.storefront_theme_settings
+  add column default_language text not null default 'auto'
+    check (default_language in ('auto', 'uk', 'en'));
+
+notify pgrst, 'reload schema';
+
+-- 20261128120000_banner_video.sql
+alter table public.storefront_banners add column show_text boolean not null default true;
+
+update storage.buckets set file_size_limit = 52428800,
+  allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime']
+where id = 'storefront-banners';
+
+notify pgrst, 'reload schema';
+
+-- 20261128121000_storefront_in_stock_filter.sql
+create function public.storefront_catalog_page_filtered(
+  p_store_id uuid, p_search text default '', p_size text default '', p_sort text default 'recently-updated',
+  p_category_id uuid default null, p_collection text default 'all', p_limit integer default 24,
+  p_after_price bigint default null, p_after_updated_at timestamptz default null, p_after_id uuid default null,
+  p_in_stock boolean default false
+) returns jsonb language sql stable set search_path = ''
+as $$
+  with settings as (
+    select lower(btrim(coalesce(p_search, ''))) as search, btrim(coalesce(p_size, '')) as size,
+      greatest(1, least(48, coalesce(p_limit, 24))) as batch_size
+  ), matches as materialized (
+    select p.id, p.updated_at,
+      case p_sort
+        when 'price-low' then coalesce(prices.lowest::bigint, 2147483648)
+        when 'price-high' then coalesce(-prices.lowest::bigint, 2147483648)
+        else 0 end as price_key
+    from public.products p cross join settings s
+    left join lateral (
+      select min(v.price) as lowest from public.storefront_variant_prices v
+      where v.product_id = p.id and p_sort in ('price-low', 'price-high')
+    ) prices on true
+    where p.store_id = p_store_id and p.is_active
+      and (p_collection <> 'new' or p.is_new)
+      and (p_category_id is null or exists (
+        select from public.storefront_category_links c where c.store_id = p_store_id
+          and c.product_id = p.id and c.category_id = p_category_id
+      ))
+      and (s.search = '' or strpos(lower(p.name), s.search) > 0 or strpos(lower(p.name_uk), s.search) > 0 or strpos(lower(p.name_en), s.search) > 0)
+      and ((s.size = '' and p_collection <> 'sale' and not coalesce(p_in_stock, false)) or exists (
+        select from public.storefront_variant_prices v where v.product_id = p.id
+          and (s.size = '' or btrim(v.name) = s.size)
+          and (p_collection <> 'sale' or v.is_discount)
+          and (not coalesce(p_in_stock, false) or exists (
+            select from public.product_variants stock where stock.id = v.id and public.catalog_stock_quantity(stock) > 0
+          ))
+      ))
+  ), windowed as materialized (
+    select matches.*
+    from matches
+    where p_after_id is null or price_key > p_after_price or (price_key = p_after_price and (
+      updated_at < p_after_updated_at or (updated_at = p_after_updated_at and id > p_after_id)
+    ))
+    order by price_key, updated_at desc, id
+    limit (select batch_size + 1 from settings)
+  ), page_ids as materialized (
+    select * from windowed order by price_key, updated_at desc, id limit (select batch_size from settings)
+  )
+  select jsonb_build_object(
+    'total', (select count(*) from matches),
+    'rows', coalesce((select jsonb_agg(public.storefront_product_payload(id) order by price_key, updated_at desc, id) from page_ids), '[]'::jsonb),
+    'next_cursor', case when (select count(*) from windowed) > (select batch_size from settings) then (
+      select jsonb_build_object('price', price_key, 'updatedAt', updated_at, 'id', id)
+      from page_ids order by price_key desc, updated_at, id desc limit 1
+    ) end
+  );
+$$;
+
+revoke all on function public.storefront_catalog_page_filtered(uuid, text, text, text, uuid, text, integer, bigint, timestamptz, uuid, boolean) from public, anon, authenticated;
+grant execute on function public.storefront_catalog_page_filtered(uuid, text, text, text, uuid, text, integer, bigint, timestamptz, uuid, boolean) to anon, authenticated;
+notify pgrst, 'reload schema';
+
+-- 20261128122000_banner_layout.sql
+alter table public.storefront_banners
+  add column desktop_width_percent smallint check (desktop_width_percent between 50 and 100),
+  add column desktop_height_px smallint check (desktop_height_px between 140 and 720),
+  add column mobile_width_percent smallint check (mobile_width_percent between 50 and 100),
+  add column mobile_height_px smallint check (mobile_height_px between 140 and 720),
+  add column background_color text check (background_color ~ '^#[0-9a-fA-F]{6}$');
+
+notify pgrst, 'reload schema';
+
+-- 20261128123000_enable_banner_custom_size.sql
+alter table public.storefront_banners
+  add column custom_size_enabled boolean not null default false;
+
+notify pgrst, 'reload schema';
+
+-- 20261128124000_increase_banner_height_limit.sql
+alter table public.storefront_banners
+  drop constraint storefront_banners_desktop_height_px_check,
+  drop constraint storefront_banners_mobile_height_px_check,
+  add constraint storefront_banners_desktop_height_px_check check (desktop_height_px between 140 and 1600),
+  add constraint storefront_banners_mobile_height_px_check check (mobile_height_px between 140 and 1600);
+
+-- 20261128125000_banner_text_by_device.sql
+alter table public.storefront_banners
+  add column show_desktop_text boolean,
+  add column show_mobile_text boolean;
+
+notify pgrst, 'reload schema';
+
+-- 20261128130000_banner_text_media_ratio.sql
+alter table public.storefront_banners
+  add column desktop_text_percent smallint check (desktop_text_percent between 20 and 80),
+  add column mobile_text_percent smallint check (mobile_text_percent between 20 and 80);
+
+notify pgrst, 'reload schema';
+
+-- 20261128131000_banner_fill_media.sql
+alter table public.storefront_banners
+  add column show_full_media boolean not null default true;
+
+notify pgrst, 'reload schema';
+
+-- 20261128132000_banner_content_mode.sql
+alter table public.storefront_banners
+  add column content_mode text check (content_mode in ('text', 'both', 'media'));
+
+notify pgrst, 'reload schema';
+
+-- 20261128133000_banner_content_by_device.sql
+alter table public.storefront_banners
+  add column desktop_content_mode text check (desktop_content_mode in ('text', 'both', 'media')),
+  add column mobile_content_mode text check (mobile_content_mode in ('text', 'both', 'media'));
+
+notify pgrst, 'reload schema';
+
+-- 20261128134000_banner_slideshow_settings.sql
+alter table public.storefront_banners
+  add column autoplay_slides boolean not null default true,
+  add column slide_interval_seconds smallint not null default 5 check (slide_interval_seconds between 2 and 60);
+
+notify pgrst, 'reload schema';
+
+-- 20261128135000_banner_text_overlay.sql
+alter table public.storefront_banners
+  add column desktop_text_overlay boolean not null default false,
+  add column mobile_text_overlay boolean not null default false,
+  add column desktop_text_x_percent smallint not null default 50 check (desktop_text_x_percent between 0 and 100),
+  add column desktop_text_y_percent smallint not null default 50 check (desktop_text_y_percent between 0 and 100),
+  add column mobile_text_x_percent smallint not null default 50 check (mobile_text_x_percent between 0 and 100),
+  add column mobile_text_y_percent smallint not null default 50 check (mobile_text_y_percent between 0 and 100);
+
+notify pgrst, 'reload schema';
+
+-- 20261128140000_banner_media_background.sql
+alter table public.storefront_banners
+  add column media_background_enabled boolean not null default true,
+  add column media_background_color text check (media_background_color ~ '^#[0-9a-fA-F]{6}$'),
+  add column media_background_transparency smallint not null default 0 check (media_background_transparency between 0 and 100);
+
+notify pgrst, 'reload schema';
+
+-- 20261128141000_banner_text_overlay_background.sql
+alter table public.storefront_banners rename column media_background_enabled to text_overlay_background_enabled;
+alter table public.storefront_banners rename column media_background_color to text_overlay_background_color;
+alter table public.storefront_banners rename column media_background_transparency to text_overlay_background_transparency;
+
+alter table public.storefront_banners
+  rename constraint storefront_banners_media_background_color_check to storefront_banners_text_overlay_background_color_check;
+alter table public.storefront_banners
+  rename constraint storefront_banners_media_background_transparency_check to storefront_banners_text_overlay_background_transparency_check;
+
+alter table public.storefront_banners
+  alter column text_overlay_background_transparency set default 32;
+
+update public.storefront_banners
+set text_overlay_background_transparency = 32
+where text_overlay_background_enabled
+  and text_overlay_background_color is null
+  and text_overlay_background_transparency = 0;
+
+notify pgrst, 'reload schema';
+
+-- 20261128142000_banner_text_outline_shadow.sql
+alter table public.storefront_banners
+  add column text_overlay_outline_color text check (text_overlay_outline_color ~ '^#[0-9a-fA-F]{6}$'),
+  add column text_overlay_outline_width numeric(2, 1) not null default 0 check (text_overlay_outline_width between 0 and 6),
+  add column text_overlay_shadow_blur smallint not null default 0 check (text_overlay_shadow_blur between 0 and 24);
+
+notify pgrst, 'reload schema';
+
+-- 20261128143000_banner_overlay_text_color.sql
+alter table public.storefront_banners
+  add column text_overlay_color text check (text_overlay_color ~ '^#[0-9a-fA-F]{6}$');
+
+notify pgrst, 'reload schema';
+
+-- 20261129120000_catalog_variant_defaults.sql
+alter table public.catalog_import_settings
+  add column default_allow_out_of_stock boolean not null default false,
+  add column default_is_preorder boolean not null default false;
+
+notify pgrst, 'reload schema';
+
+-- 20261129121000_banner_device_settings.sql
+alter table public.storefront_banners
+  add column desktop_settings jsonb check (jsonb_typeof(desktop_settings) = 'object'),
+  add column mobile_settings jsonb check (jsonb_typeof(mobile_settings) = 'object'),
+  add column settings_revision integer not null default 0;
+
+notify pgrst, 'reload schema';
+
+-- 20261129215500_storefront_language_packs.sql
+alter table public.storefront_theme_settings alter column default_language set default 'en';
+update public.storefront_theme_settings set default_language = 'en' where default_language <> 'en';
+
+create table public.storefront_language_packs (
+  store_id uuid not null references public.shop_settings(id) on delete cascade,
+  locale text not null check (
+    char_length(locale) <= 35 and locale ~ '^[a-z]{2,8}(-[a-z0-9]{1,8})*$'
+    and locale not in ('en', 'cimode', 'dev')
+  ),
+  name text not null check (char_length(btrim(name)) between 1 and 80),
+  icon text not null default '' check (octet_length(icon) <= 21900),
+  translations jsonb not null check (
+    jsonb_typeof(translations) = 'object' and octet_length(translations::text) <= 262144
+  ),
+  primary key (store_id, locale)
+);
+
+alter table public.storefront_language_packs enable row level security;
+grant select on public.storefront_language_packs to anon, authenticated;
+grant insert, update, delete on public.storefront_language_packs to authenticated;
+create policy "public read storefront languages" on public.storefront_language_packs for select to anon, authenticated
+  using (true);
+create policy "staff manage storefront languages" on public.storefront_language_packs for all to authenticated
+  using (public.is_store_member(store_id)) with check (public.is_store_member(store_id));
+
+-- Seed the same Ukrainian package used for file imports.
+with seed(pack) as (values ($uk_language${
+  "version": 1,
+  "locale": "uk",
+  "name": "Українська",
+  "icon": "🇺🇦",
+  "translations": {
+    ", including the personal data processing terms.": ", включно з умовами обробки персональних даних.",
+    "{{channel}} notifications for {{name}}": "Сповіщення {{channel}} для {{name}}",
+    "{{count}} days": "{{count}} днів",
+    "{{count}} earlier payment attempts have no date and are excluded.": "Раніші спроби оплати без дати не враховані: {{count}}.",
+    "{{count}} in stock": "У наявності: {{count}}",
+    "{{count}} in this order": "{{count}} шт. у замовленні",
+    "{{count}} waiting": "Очікують: {{count}}",
+    "{{quantity}} units": "{{quantity}} шт.",
+    "≈ {{amount}} · NBU rate {{date}}": "≈ {{amount}} · курс НБУ на {{date}}",
+    "A bulk order action is running.": "Триває масова дія із замовленнями.",
+    "A confirmed email is required": "Потрібна підтверджена електронна адреса",
+    "A discounted payment is still pending. Complete it or wait for its status to update.": "Оплата зі знижкою ще очікує підтвердження. Завершіть її або зачекайте оновлення статусу.",
+    "A product is no longer available in the requested quantity.": "Товар більше не доступний у вказаній кількості.",
+    "A refund request is being processed.": "Триває обробка запиту щодо повернення коштів.",
+    "A return is being saved.": "Зберігаємо дані повернення.",
+    "A TTN cannot be created for a completed order.": "Для завершеного замовлення створити ТТН неможливо.",
+    "A TTN request is being processed.": "Триває обробка запиту щодо ТТН.",
+    "Accept the user agreement to create an account.": "Для створення акаунта прийміть угоду користувача.",
+    "Accepts links from mantoshop.eu and mantoshop.pl.": "Підтримуються посилання з mantoshop.eu та mantoshop.pl.",
+    "Account": "Кабінет",
+    "Account to delete": "Акаунт для видалення",
+    "Action": "Дія",
+    "Action failed": "Не вдалося виконати дію",
+    "Activity category": "Категорія дій",
+    "Activity log": "Журнал дій",
+    "Add photos": "Додати фотографії",
+    "Add product": "Додати товар",
+    "Add size": "Додати розмір",
+    "Add Tatami to your home screen": "Додайте Tatami на головний екран",
+    "Add the Kyivstar credentials in Supabase to activate it.": "Щоб увімкнути Київстар, додайте його облікові дані в Supabase.",
+    "Add the smsclub.com.ua API key and sender in Infisical to activate it.": "Щоб увімкнути SMSClub, додайте API-ключ та ім’я відправника з smsclub.com.ua в Infisical.",
+    "Add the Supabase Management API token to switch providers here.": "Щоб перемикати провайдерів тут, додайте токен Supabase Management API.",
+    "Add to cart": "Додати до кошика",
+    "Add to order": "Додати до замовлення",
+    "Add TTN": "Додати ТТН",
+    "Added": "Додано",
+    "Added to cart": "Додано до кошика",
+    "Added to stock after cancellation: {{quantity}} units.": "Після скасування додано в наявність {{quantity}} шт.",
+    "Address": "Адреса",
+    "Administrator": "Адміністратор",
+    "Administrator access": "Доступ адміністратора",
+    "Administrator access granted": "Доступ адміністратора надано",
+    "Administrator access removed": "Доступ адміністратора прибрано",
+    "Administrator access required": "Потрібен доступ адміністратора",
+    "Administrator ID": "ID адміністратора",
+    "Administrator notifications": "Сповіщення для адміністраторів",
+    "Administrators": "Адміністратори",
+    "Advanced banner settings": "Розширені налаштування банера",
+    "After confirmed refunds": "Після підтверджених повернень коштів",
+    "After transferring the money yourself, continue to record the refund as paid.": "Після самостійного переказу коштів натисніть «Продовжити», щоб зафіксувати повернення.",
+    "Agreement contents": "Зміст угоди",
+    "All activity": "Усі дії",
+    "All categories": "Усі категорії",
+    "All customers": "Усі клієнти",
+    "All in {{category}}": "Усі товари в «{{category}}»",
+    "All open orders": "Усі відкриті замовлення",
+    "All products": "Усі товари",
+    "All sizes": "Усі розміри",
+    "All statuses": "Усі статуси",
+    "All stock": "Усі залишки",
+    "All units of this item are already included in returns.": "Усі одиниці цього товару вже враховано в поверненнях.",
+    "Allow notifications for Tatami in your device settings.": "Дозвольте сповіщення для Tatami в налаштуваннях пристрою.",
+    "Allow purchase when out of stock": "Дозволити продаж без залишку",
+    "Already have an account?": "Вже маєте акаунт?",
+    "Already imported: {{count}}": "Уже імпортовано: {{count}}",
+    "An order could not be loaded. Refresh the list and try again.": "Не вдалося завантажити одне із замовлень. Оновіть список і спробуйте ще раз.",
+    "An order item no longer has a stock variant.": "Один із товарів замовлення більше не має доступного варіанта для обліку залишків.",
+    "An order with a return or refund cannot be split.": "Замовлення з поверненням товару або коштів не можна розділити.",
+    "Another payment action is in progress. Try again shortly.": "Інша дія з оплатою ще триває. Спробуйте трохи пізніше.",
+    "Application layout": "Ширина додатка",
+    "Applied automatically to current product prices. Cancelled orders restore a use. Dates follow Kyiv time.": "Автоматично застосовується до поточних цін товарів. Скасовані замовлення відновлюють використання. Дати за київським часом.",
+    "Apply": "Застосувати",
+    "Are you sure you want to cancel the selected orders?": "Ви впевнені, що хочете скасувати вибрані замовлення?",
+    "Ask the store owner to add your account to this store.": "Попросіть власника магазину додати ваш акаунт до команди.",
+    "Assign discount": "Призначити знижку",
+    "At least two items are needed to split an order.": "Щоб розділити замовлення, у ньому має бути щонайменше дві одиниці товару.",
+    "At supplier": "У постачальника",
+    "athlete": "спортсмене",
+    "Audit created": "Створено",
+    "Audit removed": "Видалено",
+    "Audit updated": "Змінено",
+    "Automatic refund": "Автоматичне повернення",
+    "Automatic refund is unavailable for this order": "Для цього замовлення автоматичне повернення недоступне",
+    "Automatically": "Автоматично",
+    "Automatically advance banner slides": "Автоматично перемикати слайди",
+    "Available to order": "Доступно до замовлення",
+    "Available to order. Dispatch time will be confirmed.": "Доступно до замовлення. Термін відправлення уточнюється.",
+    "Average delivery time: 5–15 business days": "Середній термін доставки: 5–15 робочих днів",
+    "Average order value": "Середня сума замовлення",
+    "Awaiting payment": "Очікують оплати",
+    "Awaiting shipment": "Очікують відправлення",
+    "Back in stock": "Знову в наявності",
+    "Back to cart": "До кошика",
+    "Back to shop": "До магазину",
+    "Back to spreadsheet": "Назад до таблиці",
+    "Back to top": "На початок",
+    "Back-in-stock notifications": "Сповіщати про наявність",
+    "Back-in-stock push": "Push про наявність",
+    "Back-in-stock SMS": "SMS про наявність",
+    "Bank lookup unavailable": "Банк поки не відповів",
+    "Banner background": "Фон банера",
+    "Banner description": "Опис банера",
+    "Banner device": "Пристрій для налаштування банера",
+    "Banner eyebrow": "Напис над заголовком",
+    "Banner heading": "Заголовок банера",
+    "Banner image": "Зображення банера",
+    "Banner images": "Зображення банера",
+    "Banner images and videos": "Зображення та відео банера",
+    "Banner settings changed in another session. Reopen settings and try again.": "Налаштування банера змінено в іншій сесії. Відкрийте налаштування знову та повторіть спробу.",
+    "Basic information": "Основна інформація",
+    "Both parts stay paid. Any refund for a split order must be recorded manually.": "Обидві частини залишаться оплаченими. Повернення коштів за частину замовлення потрібно провести й зафіксувати вручну.",
+    "Branch": "Відділення",
+    "Broadcast queued. Recipients: {{count}}.": "Розсилку додано до черги. Одержувачів: {{count}}.",
+    "Broadcast to selected customers": "Розсилка вибраним",
+    "Bulk action": "Масова дія",
+    "Bulk changes applied": "Масові зміни застосовано",
+    "Calculating order weight…": "Розраховуємо вагу замовлення…",
+    "Cancel": "Скасувати",
+    "Cancel & restore stock": "Скасувати й повернути залишок",
+    "Cancel order": "Скасувати замовлення",
+    "Cancel reservation": "Скасувати резерв",
+    "Cancel restock notification": "Скасувати сповіщення про надходження",
+    "Cancel this reservation and release the items?": "Скасувати резерв і повернути товари в наявність?",
+    "Cancel unpaid & restore stock": "Скасувати неоплачені та повернути залишки",
+    "cancelled": "Скасовано",
+    "Cancelled orders": "Скасовані замовлення",
+    "Cancelled orders cannot be included in a shipment": "Скасовані замовлення не можна включити до відправлення",
+    "CANCELLED_BY_STORE": "Скасовано",
+    "CANCELLED_BY_USER": "Скасовано",
+    "Cancelling reservation…": "Скасовуємо резерв…",
+    "Care instructions": "Догляд",
+    "Cart": "Кошик",
+    "Cart is empty": "Кошик порожній",
+    "Cart prices changed. Review your cart and try again.": "Ціни в кошику змінилися. Перевірте кошик і спробуйте ще раз.",
+    "Cash on delivery amount": "Сума післяплати",
+    "Catalogue": "Каталог",
+    "Catalogue filter": "Фільтр каталогу",
+    "Catalogue settings": "Налаштування каталогу",
+    "Catalogue view": "Вигляд каталогу",
+    "Categories": "Категорії",
+    "Categories reflect the current catalogue.": "Категорії відповідають поточному каталогу.",
+    "Category": "Категорія",
+    "Change discount": "Змінити знижку",
+    "Change number": "Змінити номер",
+    "Changed fields": "Змінені поля",
+    "Changes saved": "Зміни збережено",
+    "Check refund status": "Перевірити статус повернення",
+    "Check the Nova Poshta account and resolve this TTN in the order card.": "Перевірте ТТН у бізнес-кабінеті Нової пошти. Потім відкрийте картку замовлення та виберіть дію в розділі «Перевірка ТТН».",
+    "Check the refund in the bank dashboard and confirm the result.": "Перевірте повернення в кабінеті банку та підтвердьте результат.",
+    "Check whether this order already has a waybill in the Nova Poshta business account.": "Перевірте в бізнес-кабінеті Нової пошти, чи вже створено ТТН для цього замовлення.",
+    "Checking phone status…": "Перевірка телефону…",
+    "Checking the shipment details timed out. Try again.": "Час перевірки даних доставки вичерпано. Спробуйте ще раз.",
+    "Checking your discount…": "Перевіряємо вашу знижку…",
+    "Checking…": "Перевірка…",
+    "Checkout": "Оформити замовлення",
+    "Choose a city and Nova Poshta branch": "Оберіть місто й відділення Нової пошти",
+    "Choose a CSV or XLSX file.": "Оберіть файл CSV або XLSX.",
+    "Choose a dispatch city and branch from the Nova Poshta directory.": "Оберіть місто й відділення відправлення з довідника Нової пошти.",
+    "Choose a valid date range.": "Виберіть коректний період.",
+    "Choose Add to Home Screen.": "Виберіть «На Початковий екран».",
+    "Choose an action": "Виберіть дію",
+    "Choose branch": "Оберіть відділення",
+    "Choose file": "Обрати файл",
+    "Choose files": "Обрати файли",
+    "Choose how many units of each item to move. Leave at least one item in the original order.": "Вкажіть, скільки одиниць кожної позиції перенести. Залиште хоча б один товар у початковому замовленні.",
+    "Choose how to refund {{amount}}.": "Оберіть спосіб повернення {{amount}}.",
+    "Choose one spreadsheet file.": "Оберіть один файл таблиці.",
+    "Choose size": "Оберіть розмір",
+    "Choose stock for reopened orders": "Виберіть джерело товару для відновленого замовлення",
+    "Choose the default appearance and let visitors switch themes.": "Виберіть стандартне оформлення та дозвольте відвідувачам змінювати тему.",
+    "Choose the items and quantities to move.": "Виберіть товари й кількість для перенесення.",
+    "Choose theme": "Вибрати тему",
+    "Choose which payment methods customers can use at checkout.": "Оберіть, які способи оплати будуть доступні покупцям під час оформлення замовлення.",
+    "Choose who sends verification codes for sign-in and registration.": "Оберіть, хто надсилатиме коди підтвердження для входу та реєстрації.",
+    "City": "Місто",
+    "Clear categories": "Прибрати всі категорії",
+    "Clear selection": "Скасувати вибір",
+    "Close": "Закрити",
+    "COD amount changed. Reopen the shipment.": "Сума післяплати змінилася. Відкрийте відправлення ще раз.",
+    "Code sent to {{phone}}.": "Код надіслано на {{phone}}.",
+    "Combine with personal discount": "Поєднувати з персональною знижкою",
+    "Combined shipments cannot be split into separate orders here.": "Розділення недоступне для об’єднаних відправлень.",
+    "Compared with {{from}} — {{to}}": "Порівняння з {{from}} — {{to}}",
+    "completed": "Завершено",
+    "COMPLETED": "Завершено",
+    "Composition": "Склад",
+    "Configure `.env.local` and apply the project migration first.": "Налаштуйте `.env.local` і спочатку застосуйте міграцію проєкту.",
+    "Confirm": "Підтвердити",
+    "Confirm account deletion": "Підтвердити видалення акаунта",
+    "Confirm COD collection": "Підтвердьте отримання післяплати",
+    "Confirm code": "Підтвердити код",
+    "Confirm in the bank dashboard that the refund for {{amount}} was never started. A new attempt will become available.": "Підтвердьте, що в кабінеті банку не розпочато повернення {{amount}}. Після цього можна буде повторити спробу.",
+    "Confirm payment here after issuing the refund through your payment provider.": "Підтвердьте виплату тут після повернення коштів через платіжного провайдера.",
+    "Confirm refund did not start": "Підтвердити, що повернення не розпочато",
+    "Confirm SMS broadcast": "Підтвердьте SMS-розсилку",
+    "Confirm stock return": "Повернути товари в наявність",
+    "Confirm that the customer has already received {{amount}}. This records the return in the store.": "Підтвердьте, що покупець уже отримав {{amount}}. Це зафіксує повернення в CRM.",
+    "Confirm that the items from this shipment are physically available for sale.": "Підтвердіть, що товари з цієї посилки повернулися і їх можна знову продавати.",
+    "Confirm that the refund was paid or the replacement was handed over.": "Підтвердьте, що кошти повернуто або заміну передано покупцю.",
+    "Confirm that you checked Nova Poshta and found no TTN for this order.": "Підтвердьте, що ви перевірили бізнес-кабінет Нової пошти й ТТН для цього замовлення немає.",
+    "Confirm that you checked Nova Poshta and found no TTN for this order. This will allow a new creation attempt.": "Підтвердьте, що ви перевірили бізнес-кабінет Нової пошти й ТТН для цього замовлення немає. Після підтвердження можна буде створити ТТН знову.",
+    "Confirm TTN was not created": "Підтвердити, що ТТН не створено",
+    "Confirmed phone": "Підтверджений номер",
+    "Confirmed refunds": "Підтверджені повернення коштів",
+    "Conflicting values for this order": "Різні значення для одного замовлення",
+    "Consumer protection": "Захист прав споживачів",
+    "Contact details": "Контактні дані",
+    "Contact the seller before sending a return to confirm the delivery address.": "Перед відправленням повернення зверніться до продавця для підтвердження адреси доставки.",
+    "Continue": "Продовжити",
+    "Continue shopping": "Продовжити покупки",
+    "Copy product link": "Скопіювати посилання на товар",
+    "Copy receipt link": "Скопіювати посилання на чек",
+    "Cost accounting is in UAH.": "Облік собівартості ведеться у гривнях.",
+    "Cost coverage": "Замовлення з відомою собівартістю",
+    "Cost currency": "Валюта собівартості",
+    "Cost known for {{known}} of {{total}} delivered orders": "Собівартість відома для {{known}} із {{total}} доставлених замовлень",
+    "Cost on import": "Собівартість при імпорті",
+    "Could not calculate the order weight.": "Не вдалося розрахувати вагу замовлення.",
+    "Could not check push availability.": "Не вдалося перевірити доступність push-сповіщень.",
+    "Could not check SMS availability.": "Не вдалося перевірити доступність SMS.",
+    "Could not check the refund. Try again later.": "Не вдалося перевірити повернення. Спробуйте пізніше.",
+    "Could not confirm that the notification was queued. Try again.": "Не вдалося підтвердити, що сповіщення додано до черги. Спробуйте ще раз.",
+    "Could not connect to Manto. Try again.": "Не вдалося підключитися до Manto. Спробуйте ще раз.",
+    "Could not copy the link. Open the receipt using its number.": "Не вдалося скопіювати посилання. Відкрийте чек, натиснувши на його номер.",
+    "Could not copy the product link": "Не вдалося скопіювати посилання на товар",
+    "Could not copy the tracking number. You can copy it manually.": "Не вдалося скопіювати номер ТТН. Скопіюйте його вручну.",
+    "Could not create category.": "Не вдалося створити категорію.",
+    "Could not create TTN": "Не вдалося створити ТТН",
+    "Could not delete category.": "Не вдалося видалити категорію.",
+    "Could not delete product": "Не вдалося видалити товар",
+    "Could not export customers": "Не вдалося експортувати клієнтів",
+    "Could not export orders": "Не вдалося експортувати замовлення",
+    "Could not export the activity log.": "Не вдалося експортувати журнал дій.",
+    "Could not find product data on the Manto page.": "На сторінці Manto не знайдено даних товару.",
+    "Could not finish signing in. Try again.": "Не вдалося завершити вхід. Спробуйте ще раз.",
+    "Could not load administrator notifications.": "Не вдалося завантажити налаштування сповіщень адміністраторів.",
+    "Could not load banner": "Не вдалося завантажити банер",
+    "Could not load catalogue settings.": "Не вдалося завантажити налаштування каталогу.",
+    "Could not load contacts.": "Не вдалося завантажити контакти.",
+    "Could not load delivery settings.": "Не вдалося завантажити налаштування доставки.",
+    "Could not load language settings.": "Не вдалося завантажити налаштування мов.",
+    "Could not load more products.": "Не вдалося завантажити більше товарів.",
+    "Could not load order details": "Не вдалося завантажити деталі замовлення",
+    "Could not load payment methods.": "Не вдалося завантажити способи оплати.",
+    "Could not load payments requiring review": "Не вдалося завантажити платежі для звірки",
+    "Could not load shipment locations.": "Не вдалося завантажити адресу відправника або одержувача.",
+    "Could not load the activity log.": "Не вдалося завантажити журнал дій.",
+    "Could not load the catalogue.": "Не вдалося завантажити каталог.",
+    "Could not load the declared value.": "Не вдалося завантажити оголошену вартість.",
+    "Could not load the Google spreadsheet. Try again.": "Не вдалося завантажити Google Таблицю. Спробуйте ще раз.",
+    "Could not load the products in your cart.": "Не вдалося завантажити товари в кошику.",
+    "Could not load the SMS provider.": "Не вдалося завантажити налаштування SMS-провайдера.",
+    "Could not load theme settings.": "Не вдалося завантажити налаштування теми.",
+    "Could not load this block.": "Не вдалося завантажити цей блок.",
+    "Could not load this product.": "Не вдалося завантажити товар.",
+    "Could not load your discount. Try again.": "Не вдалося завантажити вашу знижку. Спробуйте ще раз.",
+    "Could not open payment": "Не вдалося відкрити оплату",
+    "Could not open this sheet. Check link access or upload a file.": "Не вдалося відкрити таблицю. Перевірте доступ за посиланням або завантажте файл.",
+    "Could not process the refund. Check its status before retrying.": "Не вдалося обробити повернення. Перевірте його статус, перш ніж повторити спробу.",
+    "Could not read the Manto product. Check the link and try again.": "Не вдалося завантажити товар Manto. Перевірте посилання та спробуйте ще раз.",
+    "Could not read the spreadsheet.": "Не вдалося зчитати таблицю.",
+    "Could not refresh stock": "Не вдалося оновити залишки",
+    "Could not resolve the TTN.": "Не вдалося оновити дані ТТН.",
+    "Could not restore your session. Check your connection and try again.": "Не вдалося відновити сеанс. Перевірте з’єднання та спробуйте ще раз.",
+    "Could not return items to stock.": "Не вдалося повернути товари в наявність.",
+    "Could not save banner": "Не вдалося зберегти банер",
+    "Could not save catalogue settings.": "Не вдалося зберегти налаштування каталогу.",
+    "Could not save category.": "Не вдалося зберегти категорію.",
+    "Could not save contacts.": "Не вдалося зберегти контакти.",
+    "Could not save language settings.": "Не вдалося зберегти налаштування мов.",
+    "Could not save notification channels.": "Не вдалося зберегти канали сповіщень.",
+    "Could not save payment methods.": "Не вдалося зберегти способи оплати.",
+    "Could not save payment mode.": "Не вдалося зберегти режим оплати.",
+    "Could not save product": "Не вдалося зберегти товар",
+    "Could not save the refund outcome. Check the status before retrying.": "Не вдалося зберегти результат повернення. Перевірте статус, перш ніж повторити спробу.",
+    "Could not save the SMS provider.": "Не вдалося зберегти SMS-провайдера.",
+    "Could not save theme settings.": "Не вдалося зберегти налаштування теми.",
+    "Could not save this order. Try again.": "Не вдалося зберегти замовлення. Спробуйте ще раз.",
+    "Could not send an SMS code. Check the number or try again later.": "Не вдалося надіслати SMS-код. Перевірте номер або спробуйте пізніше.",
+    "Could not send email": "Не вдалося надіслати листа",
+    "Could not unlink the TTN": "Не вдалося відв’язати ТТН",
+    "Could not update administrator notifications.": "Не вдалося змінити налаштування сповіщень адміністратора.",
+    "Could not update Manto data.": "Не вдалося оновити дані Manto.",
+    "Could not update push notifications. Try again.": "Не вдалося змінити налаштування push-сповіщень. Спробуйте ще раз.",
+    "Could not update the reservation. Try again shortly.": "Не вдалося оновити резерв. Спробуйте трохи пізніше.",
+    "Could not verify the original payment": "Не вдалося перевірити початкову оплату",
+    "Create account": "Створити акаунт",
+    "Create an account": "Створити акаунт",
+    "Create category": "Створити категорію",
+    "Create category or subcategory": "Створити категорію або підкатегорію",
+    "Create order": "Створити замовлення",
+    "Create return request": "Створити заявку на повернення",
+    "Create separate order": "Створити окреме замовлення",
+    "Create subcategory": "Створити підкатегорію",
+    "Create TTN": "Створити ТТН",
+    "Create TTNs": "Створити ТТН",
+    "Create TTNs automatically": "Автоматичне створення ТТН",
+    "Created": "Створено",
+    "Creating TTN…": "Створення ТТН…",
+    "Creating…": "Створення…",
+    "CRM": "CRM",
+    "CRM access": "Доступ до CRM",
+    "CRM needs Supabase": "CRM потребує Supabase",
+    "CSV exports": "Експорт CSV",
+    "CSV or XLSX · up to 5 MB · first sheet for XLSX": "CSV або XLSX до 5 МБ · перший аркуш XLSX",
+    "CSV prepared": "Підготовлено CSV",
+    "Currency": "Валюта",
+    "Current name: {{name}}": "Поточна назва: {{name}}",
+    "Current workload across all dates.": "Поточні завдання за всі дати.",
+    "Custom period": "Свій період",
+    "Customer": "Клієнт",
+    "Customer account": "Обліковий запис клієнта",
+    "Customer account deleted": "Акаунт покупця видалено",
+    "Customer account not found": "Акаунт покупця не знайдено",
+    "Customer account removed": "Видалено обліковий запис клієнта",
+    "Customer cards merged": "Об’єднано картки клієнтів",
+    "Customer created at": "Дата створення картки клієнта",
+    "Customer details": "Дані клієнта",
+    "Customer filter": "Фільтр клієнтів",
+    "Customer ID": "ID клієнта",
+    "Customer not found": "Клієнта не знайдено",
+    "Customer since": "Клієнт із",
+    "Customers": "Клієнти",
+    "Customers and discounts": "Клієнти та знижки",
+    "Customers with active push subscriptions: {{count}}": "Клієнтів з активною push-підпискою: {{count}}",
+    "Customers with orders": "Клієнтів із замовленнями",
+    "Dark theme": "Темна тема",
+    "Dashboard selection": "Вибір із дашборду",
+    "Date and time": "Дата і час",
+    "Date range": "На період",
+    "days": "днів",
+    "Declared value, UAH": "Оголошена вартість, грн",
+    "Default language": "Мова за замовчуванням",
+    "Default theme": "Стандартна тема",
+    "Default unit cost": "Загальна собівартість одиниці",
+    "Defaults for new sizes": "За замовчуванням для нових розмірів",
+    "Delete": "Видалити",
+    "Delete account": "Видалити акаунт",
+    "Delete category \"{{name}}\"?": "Видалити категорію «{{name}}»?",
+    "Delete product": "Видалити товар",
+    "Deleting…": "Видалення…",
+    "Deliver to": "Доставити до",
+    "DELIVERED": "Доставлено",
+    "Delivered orders": "Доставлені замовлення",
+    "Delivered orders created in the selected period. Refunds are included as of today. Profit uses known historical costs, before fees, advertising and operating expenses.": "Доставлені замовлення, створені в обраному періоді. Повернення коштів враховані станом на сьогодні. Прибуток розрахований за відомою історичною собівартістю, до комісій, реклами й операційних витрат.",
+    "Delivered orders in the selected period.": "Доставлені замовлення за обраний період.",
+    "Delivered revenue": "Виручка за доставленими",
+    "Delivered sales by order date. Previous period has the same length.": "Доставлені замовлення за датою оформлення. Попередній період має таку саму тривалість.",
+    "Delivery": "Доставка",
+    "Delivery details": "Дані для доставки",
+    "Delivery payer": "Платник доставки",
+    "Delivery type": "Тип доставки",
+    "Description": "Опис",
+    "Description in English": "Опис англійською",
+    "Description in Ukrainian": "Опис українською",
+    "Desktop": "Компʼютер",
+    "Desktop banner content": "Вміст банера на компʼютері",
+    "Details": "Деталі",
+    "Details at checkout": "Уточнюється під час оформлення",
+    "Disabled": "Вимкнено",
+    "Discard unsaved changes?": "Відхилити незбережені зміни?",
+    "Discount duration": "Термін дії знижки",
+    "Discount from supplier price, %": "Знижка від ціни постачальника, %",
+    "Discount saved": "Знижку збережено",
+    "Discount, %": "Знижка, %",
+    "Discounted orders": "Кількість замовлень зі знижкою",
+    "Dismiss notification": "Закрити сповіщення",
+    "Dispatch branch": "Відділення відправлення",
+    "Dispatch city": "Місто відправлення",
+    "Download CSV template": "Завантажити CSV-шаблон",
+    "Drag to move banner media or use the arrow keys": "Перетягніть медіа або скористайтеся клавішами зі стрілками",
+    "Drag to move banner text or use the arrow keys": "Перетягніть текст або скористайтеся клавішами зі стрілками",
+    "Duplicate": "Дублювати",
+    "Duplicate column": "Дубльований стовпець",
+    "Edit": "Редагувати",
+    "Edit category": "Редагувати категорію",
+    "Edit its sizes, prices, availability and main image.": "Редагуйте розміри, ціни, доступність і головне зображення.",
+    "Edit product": "Редагувати товар",
+    "Electronic commerce": "Електронна комерція",
+    "Email": "Електронна пошта",
+    "Email accepted for delivery": "Листа прийнято до надсилання",
+    "Email message": "Текст листа",
+    "Email provider did not accept the message": "Поштовий сервіс не прийняв листа",
+    "Email sending is not configured": "Надсилання електронної пошти не налаштовано",
+    "Email subject": "Тема листа",
+    "Enable push notifications in the profile of the installed app.": "Увімкніть push-сповіщення в профілі встановленого застосунку.",
+    "Enabled": "Увімкнено",
+    "English": "English",
+    "Enter 9 digits after +380.": "Введіть 9 цифр після +380.",
+    "Enter a category name.": "Введіть назву категорії.",
+    "Enter a declared value of at least 1 UAH.": "Вкажіть оголошену вартість від 1 грн.",
+    "Enter a discount from 0 to 100% with up to two decimal places.": "Введіть знижку від 0 до 100% з точністю до двох знаків після коми.",
+    "Enter a link to a Manto product.": "Введіть посилання на товар Manto.",
+    "Enter a name between 1 and 100 characters.": "Вкажіть ім’я від 1 до 100 символів.",
+    "Enter a parcel description.": "Введіть опис посилки.",
+    "Enter a positive weight in whole grams.": "Введіть додатну вагу в цілих грамах.",
+    "Enter a product name in at least one language.": "Введіть назву товару хоча б однією мовою.",
+    "Enter a valid 14-digit Nova Poshta tracking number.": "Введіть 14 цифр номера ТТН Нової пошти.",
+    "Enter a valid customer name and phone number.": "Введіть ім’я та дійсний номер телефону клієнта.",
+    "Enter a valid Google Sheets link.": "Введіть дійсне посилання на Google Таблицю.",
+    "Enter a valid Instagram profile URL.": "Введіть правильне посилання на профіль Instagram.",
+    "Enter a valid phone number, for example +380 67 123 45 67.": "Вкажіть коректний номер телефону, наприклад +380 67 123 45 67.",
+    "Enter a valid phone number.": "Введіть дійсний номер телефону.",
+    "Enter a valid price": "Введіть коректну ціну",
+    "Enter a valid subject and message": "Вкажіть коректну тему й текст листа",
+    "Enter a valid unit cost.": "Введіть коректну собівартість одиниці.",
+    "Enter the city and delivery address.": "Вкажіть місто й адресу доставки.",
+    "Enter the recipient’s surname and first name in Cyrillic.": "Введіть прізвище та ім’я одержувача кирилицею.",
+    "Enter whole, non-negative numbers for stock and its threshold.": "Введіть цілі невід’ємні числа для залишку і його порогу.",
+    "Enter your name.": "Введіть своє ім’я.",
+    "event_cost": "Собівартість",
+    "event_item_return": "Повернення товару",
+    "event_payment_status": "Статус оплати",
+    "event_procurement_restock": "Додано в наявність після скасування, шт.",
+    "event_refund_review": "Звірка повернення",
+    "event_return": "Повернення",
+    "event_split_from": "Відокремлено від замовлення",
+    "event_split_order": "Створено окреме замовлення",
+    "event_status": "Статус замовлення",
+    "event_ttn_linked": "Прив’язано ТТН",
+    "event_ttn_unlinked": "Відв’язано ТТН",
+    "Everyday movement": "Рух щодня",
+    "Exchange is available for another size at the original price. Stock is checked when handed over.": "Можна обрати інший розмір за початковою ціною. Залишок перевіряється під час передачі заміни.",
+    "Exchange rate is unavailable. Enter the sale price.": "Курс валют недоступний. Вкажіть ціну продажу.",
+    "Exchange rate is unavailable. Try again shortly.": "Курс валюти недоступний. Спробуйте трохи пізніше.",
+    "Excluding cancelled orders": "Без скасованих замовлень",
+    "Expired payment attempts: {{count}}.": "Прострочені спроби оплати: {{count}}.",
+    "Explore collection": "До колекції",
+    "Export CSV": "Експорт CSV",
+    "Export selected customers": "Експортувати вибраних клієнтів",
+    "Export selected orders": "Експортувати вибрані замовлення",
+    "Exported rows: {{count}}": "Рядків в експорті: {{count}}",
+    "Exporting…": "Експортування…",
+    "failed payments": "невдалі оплати",
+    "Feed view": "Стрічка",
+    "Fill in the cost automatically": "Заповнювати собівартість автоматично",
+    "Filter by size": "Фільтр за розміром",
+    "Financial analytics": "Фінансова аналітика",
+    "Find your essentials": "Обирайте речі для свого ритму",
+    "First and last name": "Ім’я та прізвище",
+    "First order date": "Дата першого замовлення",
+    "Fix these rows in the spreadsheet and load it again.": "Виправте помилки в таблиці та завантажте її повторно.",
+    "For an existing waybill, verify the collection amount in Nova Poshta.": "Якщо ТТН уже створено, перевірте суму післяплати в кабінеті Нової пошти.",
+    "From {{price}}": "Від {{price}}",
+    "From date": "З дати",
+    "Full-width application": "Додаток на всю ширину екрана",
+    "General": "Загальні",
+    "Get updates about your orders, personal discounts and items back in stock.": "Дізнавайтеся про зміни в замовленнях, персональні знижки та повернення товарів у наявність.",
+    "Go to tatami.culture": "До tatami.culture",
+    "Google Sheets link": "Посилання на Google Таблицю",
+    "Grant {{account}} access to the CRM and administrator management?": "Надати {{account}} доступ до CRM та керування адміністраторами?",
+    "Grid view": "Плитка",
+    "Gross margin": "Валова маржа",
+    "Gross margin, %": "Валова маржа, %",
+    "Gross profit": "Валовий прибуток",
+    "Group by": "Групувати за",
+    "Guest checkout has no customer account": "Гостьове оформлення не має акаунта клієнта",
+    "Guest customers": "Гостьові покупці",
+    "Height, cm": "Висота, см",
+    "Hi, {{name}}.": "Вітаємо, {{name}}.",
+    "Hidden": "Приховано",
+    "Hidden when empty": "Приховано, якщо поле порожнє",
+    "Hide": "Приховати",
+    "Homepage banner": "Банер головної сторінки",
+    "Horizontal {{x}}% · Vertical {{y}}%": "По горизонталі {{x}}% · По вертикалі {{y}}%",
+    "How to add": "Як додати",
+    "I have read and accept the": "Я прочитав(-ла) та приймаю",
+    "If one name is blank, the other is used for both languages.": "Якщо одне поле порожнє, інша назва відображатиметься обома мовами.",
+    "If Share is hidden, open the page menu.": "Якщо кнопки не видно, відкрийте меню сторінки.",
+    "If the bank has no refund, check its status again 15 minutes after the attempt to review it manually.": "Якщо в кабінеті банку немає повернення, перевірте статус ще раз через 15 хвилин після спроби, щоб звірити результат вручну.",
+    "If you opened this page inside another app, open it in Safari first.": "Якщо сторінка відкрита всередині іншого застосунку, спочатку відкрийте її в Safari.",
+    "Image display time (seconds)": "Час показу зображення, с",
+    "Image display time must be a whole number from {{min}} to {{max}} seconds.": "Вкажіть час показу в цілих секундах від {{min}} до {{max}}.",
+    "Images up to 5 MB · MP4, WebM or MOV up to 50 MB": "Зображення до 5 МБ · MP4, WebM або MOV до 50 МБ",
+    "Import": "Імпорт",
+    "Import from Manto": "Імпорт з Manto",
+    "Import orders": "Імпортувати замовлення",
+    "Import product": "Імпортувати товар",
+    "Import source": "Джерело імпорту",
+    "Importing orders…": "Імпортуємо замовлення…",
+    "Importing product…": "Імпортуємо товар…",
+    "In Safari, tap Share.": "У Safari натисніть «Поширити».",
+    "in stock": "шт. в наявності",
+    "In stock": "В наявності",
+    "In stock before the selected period, with no delivered sales during it.": "Є залишок, товар доданий до початку періоду, доставлених продажів за період немає.",
+    "IN_PROGRESS": "В обробці",
+    "IN_TRANSIT": "Прямує до одержувача",
+    "Indefinitely": "Безстроково",
+    "Instagram profile URL": "Посилання на профіль Instagram",
+    "Install": "Встановити",
+    "Install app": "Встановити застосунок",
+    "Insufficient stock for the batch": "Не вистачає залишку для всіх замовлень",
+    "Integration is disabled in this deployment.": "Інтеграцію вимкнено в конфігурації магазину.",
+    "Internal order number (optional)": "Внутрішній номер замовлення (необов’язково)",
+    "Invalid amount": "Вкажіть коректну суму",
+    "Invalid cash on delivery amount": "Некоректна сума післяплати.",
+    "Inventory": "Залишки",
+    "Inventory alerts": "Попередження про залишки",
+    "Item costs": "Собівартість позицій",
+    "Item received": "Товар отримано",
+    "Item returns": "Повернення товарів",
+    "Item weight, g": "Вага одиниці товару, г",
+    "items": "товарів",
+    "Items in order: {{quantity}}": "Товарів у замовленні: {{quantity}}",
+    "joined": "зареєструвався",
+    "JPG, PNG or WebP · up to 5 MB per file": "JPG, PNG або WebP · до 5 МБ на файл",
+    "Keep customer": "Зберегти картку покупця",
+    "Keep customer and delivery details from": "Взяти клієнта та адресу доставки із замовлення",
+    "Keep track of your training gear and every order in one place.": "Стежте за спорядженням і всіма замовленнями в одному місці.",
+    "Kyivstar": "Київстар",
+    "Languages": "Мови",
+    "Last delivery address": "Остання адреса доставки",
+    "Latest order date": "Дата останнього замовлення",
+    "Latest order number": "Номер останнього замовлення",
+    "Latest order status": "Статус останнього замовлення",
+    "Latest payment status": "Статус оплати останнього замовлення",
+    "Leave at least one item in the original order.": "Залиште хоча б один товар у початковому замовленні.",
+    "Leave blank to use the product discount. Enter 0 for no size discount.": "Залиште порожнім, щоб застосувати знижку товару. Введіть 0, щоб прибрати знижку для цього розміру.",
+    "Legal framework": "Нормативна основа",
+    "Legal information": "Правова інформація",
+    "Length, cm": "Довжина, см",
+    "Light theme": "Світла тема",
+    "Limited access": "Обмежений доступ",
+    "Link existing TTN": "Прив’язати наявну ТТН",
+    "Link the TTN from the primary order.": "Прив’яжіть ТТН з картки основного замовлення.",
+    "LiqPay live keys are not configured.": "Бойові ключі LiqPay не налаштовано.",
+    "LiqPay test keys are not configured.": "Тестові ключі LiqPay не налаштовано.",
+    "Live mode": "Робочий режим",
+    "Load more branches": "Показати більше відділень",
+    "Load more products": "Показати більше товарів",
+    "Loading branches…": "Завантаження відділень…",
+    "Loading catalogue…": "Завантаження каталогу…",
+    "Loading CRM…": "Завантаження CRM…",
+    "Loading orders…": "Завантаження замовлень…",
+    "Loading payment methods…": "Завантаження способів оплати…",
+    "Loading shipment details…": "Завантаження даних відправлення…",
+    "Loading…": "Завантаження…",
+    "Looking up receipt…": "Шукаємо замовлення…",
+    "Low stock": "Мало в наявності",
+    "Low stock threshold": "Поріг малого залишку",
+    "Main image": "Головне фото",
+    "Main photo": "Головне фото",
+    "Make administrator": "Зробити адміністратором",
+    "Manage catalogue": "Керувати каталогом",
+    "Manage categories": "Керувати категоріями",
+    "Manage reservation in profile": "Керувати резервом у профілі",
+    "management": "керування",
+    "Management sections": "Розділи керування",
+    "Manager access required": "Потрібен доступ менеджера",
+    "Manto does not have a single price for all sizes. Enter the sale price.": "У Manto немає єдиної ціни для всіх розмірів. Вкажіть ціну продажу.",
+    "Manto product link": "Посилання на товар Manto",
+    "Manto snapshot updated": "Дані Manto оновлено",
+    "Manto stock updated: {{count}}": "Залишки Manto оновлено для товарів: {{count}}",
+    "Manto stock updated.": "Залишки Manto оновлено.",
+    "Manto stock: {{updated}} updated, {{failed}} failed.": "Залишки Manto: оновлено {{updated}}, помилок {{failed}}.",
+    "Manto took too long to respond. Try again.": "Manto не відповів вчасно. Спробуйте ще раз.",
+    "Manual refund": "Вручну",
+    "Margin explanation": "Маржа лише за доставленими замовленнями з введеною собівартістю, мінус повернення. Без комісій, податків та операційних витрат. Повторні покупці — за нескансованими замовленнями.",
+    "Mark all as read": "Позначити всі як прочитані",
+    "Mark as new": "Позначити як новинку",
+    "Mark as read": "Позначити прочитаним",
+    "matching phone": "збіги телефону",
+    "Matching phone numbers": "Однакові номери телефонів",
+    "Media only": "Лише медіа",
+    "Media settings": "Налаштування медіа",
+    "Merge {{source}} into {{target}}?": "Об’єднати «{{source}}» з «{{target}}»?",
+    "Merge customers": "Об’єднати покупців",
+    "Merge orders": "Об’єднати замовлення",
+    "Merged customer ID": "ID приєднаної картки",
+    "Merged orders: {{count}}": "Об’єднаних замовлень: {{count}}",
+    "Merging…": "Об’єднання…",
+    "Message from the store": "Повідомлення від магазину",
+    "Missing bank reference": "Немає ідентифікатора рахунку банку",
+    "Missing column": "Відсутній стовпець",
+    "Missing or invalid shipping data: {{fields}}": "Відсутні або некоректні дані доставки: {{fields}}",
+    "Missing or invalid value": "Значення відсутнє або некоректне",
+    "Mobile": "Телефон",
+    "Mobile banner content": "Вміст банера на телефоні",
+    "Money refund": "Повернення коштів",
+    "Monobank live token is not configured.": "Бойовий токен monobank не налаштовано.",
+    "Monobank test mode requires a separate test token.": "Для тестового режиму monobank потрібен окремий тестовий токен.",
+    "Move earlier": "Перемістити раніше",
+    "Move later": "Перемістити пізніше",
+    "Move products to another category first.": "Спочатку перемістіть товари до іншої категорії.",
+    "Name": "Ім’я",
+    "Name in English": "Назва англійською",
+    "Name in Ukrainian": "Назва українською",
+    "Name updated": "Ім’я змінено",
+    "Needs attention": "Потребує уваги",
+    "Net delivered revenue": "Виручка за доставленими після повернень",
+    "New arrival": "Новинка",
+    "New arrivals": "Новинки",
+    "New category": "Нова категорія",
+    "New here?": "Вперше тут?",
+    "New order label": "Новий",
+    "New order total": "Сума окремого замовлення",
+    "New orders": "Нові замовлення",
+    "New product": "Новий товар",
+    "New stock quantity": "Новий залишок",
+    "New, 30 days": "Нові за 30 днів",
+    "Newest first": "Спочатку нові",
+    "Next": "Далі",
+    "Next image": "Наступне зображення",
+    "Next slide": "Наступний слайд",
+    "No activity matches these filters.": "За цими фільтрами дій не знайдено.",
+    "No administrators found.": "Адміністраторів не знайдено.",
+    "No branches found": "Відділень не знайдено",
+    "No categories yet.": "Категорій поки немає.",
+    "No change": "Без змін",
+    "No cities found": "Міст не знайдено",
+    "No confirmed refunds yet": "Підтверджених повернень коштів ще немає",
+    "No customers have active push subscriptions.": "Немає клієнтів з активною push-підпискою.",
+    "No customers match this search.": "Клієнтів за цим запитом не знайдено.",
+    "No delivered sales in this period.": "За цей період немає доставлених продажів.",
+    "No events yet": "Подій поки немає",
+    "No guest orders yet": "Гостьових замовлень ще немає",
+    "No items in this list.": "Список порожній.",
+    "No items in this order": "У цьому замовленні немає товарів",
+    "No low stock alerts.": "Товарів із низьким залишком немає.",
+    "No notifications yet": "Сповіщень поки немає",
+    "No orders are ready for TTN creation. Review the details below and try again.": "Жодне замовлення не готове до створення ТТН. Перевірте дані нижче та спробуйте ще раз.",
+    "No orders awaiting shipment.": "Немає замовлень, що очікують відправлення.",
+    "No orders match these filters.": "Немає замовлень за обраними фільтрами.",
+    "No orders yet": "Ще без замовлень",
+    "No orders yet.": "Замовлень ще немає.",
+    "No payment methods are currently available. Please try again later.": "Наразі немає доступних способів оплати. Спробуйте пізніше.",
+    "No products match these filters.": "За цими фільтрами товарів немає.",
+    "No products with a Manto link.": "У каталозі немає товарів із посиланням на Manto.",
+    "No published variant matches this row.": "В каталозі немає опублікованого варіанта для цього рядка.",
+    "No registered account available": "Немає доступного зареєстрованого акаунта",
+    "No sales in this period": "За цей період продажів немає",
+    "No selected customers have active push subscriptions.": "У вибраних клієнтів немає активних push-підписок.",
+    "No SKU": "Без артикулу",
+    "No stock movements yet": "Руху товару ще не було",
+    "No valid phone number for SMS.": "Немає дійсного номера телефону для SMS.",
+    "Non-cancelled order total": "Сума нескасованих замовлень",
+    "Non-cancelled orders": "Нескасовані замовлення",
+    "None (main category)": "Без батьківської категорії",
+    "Not enough stock to reopen the order": "Недостатньо залишку. Виберіть закупівлю у виробника або поповніть склад.",
+    "Not now": "Не зараз",
+    "Note": "Коментар",
+    "Nothing to check out": "Немає чого оформлювати",
+    "Notification broadcast": "Розсилка",
+    "Notification queued.": "Сповіщення додано до черги.",
+    "Notification text": "Текст сповіщення",
+    "Notifications": "Сповіщення",
+    "Notifications and SMS": "Сповіщення та SMS",
+    "Notify administrators when a new order is ready to process.": "Сповіщайте адміністраторів, коли нове замовлення переходить в обробку.",
+    "Notify me when available": "Повідомити про надходження",
+    "Nova Poshta": "Нова пошта",
+    "Nova Poshta branch or parcel locker": "Відділення або поштомат Нової пошти",
+    "Nova Poshta city or branch": "Місто або відділення Нової пошти",
+    "Nova Poshta did not find this TTN in the connected account.": "Новій пошті не вдалося знайти цю ТТН у підключеному акаунті.",
+    "Nova Poshta did not respond in time.": "Нова пошта не відповіла вчасно.",
+    "Nova Poshta needs the recipient’s first and last name for delivery.": "Ім’я та прізвище одержувача потрібні для доставки Новою поштою.",
+    "Nova Poshta settings": "Налаштування Нової пошти",
+    "Nova Poshta tracking number": "Номер ТТН Нової пошти",
+    "Number of orders": "На кількість замовлень",
+    "On sale": "Зі знижкою",
+    "Online payment": "Онлайн-оплата",
+    "Online payment attempts in the selected period.": "Спроби онлайн-оплати за обраний період.",
+    "Only a few left": "Залишилося мало",
+    "Only cancelled orders can be refunded": "Повернення доступне для скасованих замовлень.",
+    "Only orders that have not been shipped can be split.": "Розділяти можна лише замовлення, які ще не відправили.",
+    "Only paid orders and unpaid cash-on-delivery orders can be split.": "Можна розділити оплачені замовлення або неоплачені замовлення з післяплатою.",
+    "Only pending unpaid orders can be cancelled with stock restoration": "Повернути залишки можна лише для неоплачених замовлень в очікуванні",
+    "Only verified phone numbers for SMS": "Лише підтверджені номери для SMS",
+    "Open customer card": "Відкрити картку клієнта",
+    "Open notification settings in your profile": "Налаштувати сповіщення в профілі",
+    "Open orders": "Відкрити замовлення",
+    "Open returns": "Незавершені повернення",
+    "Open separate order": "Відкрити окреме замовлення",
+    "Open storefront": "Відкрити вітрину",
+    "Opening payment…": "Відкриваємо оплату…",
+    "Opening store…": "Відкриваємо магазин…",
+    "Operation": "Операція",
+    "Option": "Варіант",
+    "Order activity": "Історія подій замовлення",
+    "Order cost": "Собівартість замовлення",
+    "Order costs": "Собівартість замовлення",
+    "Order created": "Замовлення створено",
+    "Order date": "Дата замовлення",
+    "Order details": "Деталі замовлення",
+    "Order from supplier": "Замовити у виробника",
+    "Order history": "Історія замовлень",
+    "Order ID": "ID замовлення",
+    "Order items": "Товари в замовленні",
+    "Order number": "Номер замовлення",
+    "Order prices changed. Review the total and try again.": "Ціни змінилися. Перевірте суму й спробуйте ще раз.",
+    "Order split": "Замовлення розділено",
+    "Order status": "Статус замовлення",
+    "Order status changed": "Змінено статус замовлення",
+    "Order status notifications": "Сповіщати про зміну статусу замовлення",
+    "Order status push": "Push про статус замовлення",
+    "Order status SMS": "SMS про статус замовлення",
+    "Order summary": "Підсумок замовлення",
+    "Order value": "Сума замовлень",
+    "Order value by creation date, excluding cancellations.": "Сума замовлень за датою створення, без скасованих.",
+    "orders": "замовлень",
+    "Orders": "Замовлення",
+    "Orders created: {{created}} of {{total}}": "Створено замовлень: {{created}} з {{total}}",
+    "Orders for {{name}}": "Замовлення клієнта {{name}}",
+    "Orders from date": "Замовлення від дати",
+    "Orders merged": "Замовлення об’єднано",
+    "Orders need attention before creating TTNs": "Перевірте замовлення перед створенням ТТН",
+    "Orders to date": "Замовлення до дати",
+    "Orders updated: {{count}}": "Оновлено замовлень: {{count}}",
+    "Orders with a personal discount": "Замовлення з персональною знижкою",
+    "Orders with an existing TTN cannot be merged.": "Замовлення зі створеною ТТН неможливо об’єднати.",
+    "Orders, notes and tags will move to the selected customer. Account access stays separate.": "Замовлення, нотатки й теги перейдуть до вибраного покупця. Доступ до облікових записів зберігається окремо.",
+    "Original order": "Початкове замовлення",
+    "out of stock": "без залишку",
+    "Out of stock": "Немає в наявності",
+    "Outside this page: {{count}}": "Поза цією сторінкою: {{count}}",
+    "Outstanding cash on delivery": "Очікується післяплатою",
+    "Overview": "Огляд",
+    "Owner access cannot be changed here": "Доступ власника магазину тут змінити неможливо",
+    "Page not found": "Сторінку не знайдено",
+    "Pagination": "Навігація сторінками",
+    "PAID": "Оплачено",
+    "Paid and unpaid orders cannot be merged together.": "Оплачені та неоплачені замовлення неможливо об’єднати.",
+    "Paid order total": "Сума оплачених замовлень",
+    "Paid orders": "Оплачені замовлення",
+    "Paid orders over 24 hours old": "Оплачені, створені понад добу тому",
+    "Parcel defaults": "Параметри посилки",
+    "Parcel description": "Опис посилки",
+    "Parcel dimensions": "Габарити посилки",
+    "Parcel locker": "Поштомат",
+    "Parcel tracking interval, min": "Інтервал оновлення статусів посилок, хв",
+    "Parent category": "Батьківська категорія",
+    "Password": "Пароль",
+    "Pause slideshow": "Призупинити показ",
+    "Pay": "Сплатити",
+    "Pay now": "Оплатити",
+    "Pay when receiving at Nova Poshta": "Сплатіть під час отримання у Новій пошті",
+    "Pay when receiving your order": "Оплата при отриманні замовлення",
+    "Payment details require review": "Перевірте реквізити та суму в кабінеті банку",
+    "Payment has not been confirmed": "Оплату поки не підтверджено",
+    "Payment is processed on the secure page of {{provider}}.": "Оплата здійснюється на захищеній сторінці {{provider}}.",
+    "Payment method": "Спосіб оплати",
+    "Payment methods": "Способи оплати",
+    "Payment mode": "Режим оплати",
+    "Payment on delivery": "Оплата при отриманні",
+    "Payment provider": "Платіжний провайдер",
+    "Payment received": "Гроші отримано",
+    "Payment recorded": "Є запис про оплату",
+    "Payment refund": "Повернення коштів",
+    "Payment settings changed. Please try again.": "Налаштування оплати змінилися. Спробуйте ще раз.",
+    "Payment status": "Статус оплати",
+    "Payment still unconfirmed": "Банк поки не підтвердив оплату",
+    "Payment was unsuccessful": "Оплата не пройшла",
+    "payment_FAILED": "Помилка оплати",
+    "payment_MOCK_PAID": "Тестова оплата",
+    "payment_PAID": "Оплачено",
+    "payment_PENDING": "Очікує оплати",
+    "payment_REFUNDED": "Повернуто",
+    "payment_UNPAID": "Не оплачено",
+    "Payments": "Оплата",
+    "Payments requiring bank review": "Платежі для звірки з банком",
+    "PENDING": "Очікує",
+    "pending orders": "очікують обробки",
+    "Period": "Період",
+    "Permanently delete “{{name}}” from the catalogue?": "Назавжди видалити «{{name}}» з каталогу?",
+    "Permanently delete the account for {{email}}? Order history stays in the CRM.": "Назавжди видалити акаунт {{email}}? Історія замовлень залишиться в CRM.",
+    "Personal data protection": "Захист персональних даних",
+    "Personal discount": "Персональна знижка",
+    "Personal discounts are available to registered customers.": "Персональна знижка доступна зареєстрованим клієнтам.",
+    "Personal discounts granted": "Надані персональні знижки",
+    "Phone": "Телефон",
+    "Phone confirmed": "Телефон підтверджено",
+    "Phone not confirmed": "Телефон не підтверджено",
+    "Phone number is not confirmed": "Номер телефону не підтверджено",
+    "Phone status unavailable": "Статус телефону недоступний",
+    "Place order": "Оформити замовлення",
+    "Placing order…": "Оформлення замовлення…",
+    "Play slideshow": "Відновити показ",
+    "pre-order": "передзамовлення",
+    "Pre-order": "Передзамовлення",
+    "Preordered units": "Кількість одиниць у передзамовленні",
+    "Preparing CSV…": "Готуємо CSV…",
+    "Preparing export…": "Готуємо експорт…",
+    "PREPARING_SHIPMENT": "Готується до відправлення",
+    "Preview orders": "Переглянути замовлення",
+    "Previous": "Назад",
+    "Previous image": "Попереднє зображення",
+    "Previous period": "Попередній період",
+    "Previous slide": "Попередній слайд",
+    "Previous stock": "Попередній залишок",
+    "Previous value is zero": "Попереднє значення — нуль",
+    "Price": "Ціна",
+    "Price, UAH": "Ціна, грн",
+    "Price: high to low": "Ціна: від вищої до нижчої",
+    "Price: low to high": "Ціна: від нижчої до вищої",
+    "Pricing and weight": "Ціна та вага",
+    "Primary order number": "Номер основного замовлення",
+    "Private notes": "Приватні нотатки",
+    "Product": "Товар",
+    "Product categories": "Категорії товару",
+    "Product cost": "Собівартість товару",
+    "Product deleted": "Товар видалено",
+    "Product discount, %": "Знижка на товар, %",
+    "Product images": "Фотографії товару",
+    "Product information": "Інформація про товар",
+    "Product link copied": "Посилання на товар скопійовано",
+    "Product no longer exists": "Товару вже немає в каталозі",
+    "Product not found": "Товар не знайдено",
+    "Product photo": "Фото товару",
+    "Product profit": "Прибуток від товарів",
+    "Product profit uses item cost snapshots before refunds. Missing costs are shown as a dash.": "Прибуток від товарів розрахований за зафіксованою собівартістю, до повернень коштів. Якщо собівартість невідома — показано прочерк.",
+    "Product sales": "Продажі товарів",
+    "Product unavailable": "Товар недоступний",
+    "Products": "Товари",
+    "Provider defaults": "За налаштуваннями провайдерів",
+    "Provider payment status": "Статус оплати у провайдера",
+    "Provider unavailable": "Провайдер недоступний",
+    "Publish": "Опублікувати",
+    "Published": "Опубліковано",
+    "Published in storefront": "Опубліковано у вітрині",
+    "Push notifications": "Push-сповіщення",
+    "Push notifications are enabled on a device.": "На пристрої увімкнено push-сповіщення.",
+    "Push notifications are sent to subscribed devices.": "Push надсилається на пристрої з активною підпискою.",
+    "Push notifications are temporarily unavailable.": "Push-сповіщення тимчасово недоступні.",
+    "Push notifications are unavailable on this device.": "Push-сповіщення недоступні на цьому пристрої.",
+    "Push queued": "Push додано до черги",
+    "Put column headers in the first row. Use one row per item.": "У першому рядку вкажіть назви стовпців. Для кожної позиції замовлення використовуйте окремий рядок.",
+    "Quantity": "Кількість",
+    "Quantity to move for {{name}}": "Кількість для перенесення: {{name}}",
+    "Rank products by": "Рейтинг товарів за показником",
+    "Reading spreadsheet…": "Зчитуємо таблицю…",
+    "Ready for pickup": "Готові до отримання",
+    "READY_FOR_PICKUP": "Готово до видачі",
+    "Reason": "Причина",
+    "Receipt": "Замовлення",
+    "Receipt link copied": "Посилання на чек скопійовано",
+    "Receipt not found": "Замовлення не знайдено",
+    "received": "Товар отримано",
+    "Recipient": "Одержувач",
+    "Recipient phone": "Телефон одержувача",
+    "Recipient surname and first name": "Прізвище та ім’я одержувача",
+    "Recipients: {{count}}": "Одержувачів: {{count}}",
+    "Record ID": "ID запису",
+    "Record refund as paid": "Позначити повернення як виплачене",
+    "Record return": "Записати повернення",
+    "Record this refund only after transferring {{amount}} to the customer.": "Підтвердьте повернення після переказу {{amount}} покупцеві.",
+    "Record type": "Тип запису",
+    "Recorded refunds": "Сума записаних повернень",
+    "Refresh": "Оновити",
+    "Refresh Manto stock for the whole catalogue": "Оновити залишки Manto для всього каталогу",
+    "Refresh stock": "Оновити залишки Manto",
+    "Refund in progress": "Повернення в обробці",
+    "Refund method": "Спосіб повернення",
+    "Refund paid": "Кошти повернуто",
+    "Refund payment": "Повернути кошти",
+    "Refund recorded after checking the bank": "Повернення зафіксовано після звірки з банком",
+    "Refund reviewed": "Перевірено повернення коштів",
+    "Refund updated": "Оновлено повернення коштів",
+    "Refunds for split orders must be recorded manually.": "Повернення коштів за частину замовлення потрібно зафіксувати вручну.",
+    "Registered": "Зареєстровані",
+    "Registered account": "Зареєстрований акаунт",
+    "Registered address": "Адреса реєстрації",
+    "Registered customers": "Зареєстровані клієнти",
+    "Related products": "Схожі товари",
+    "Remaining order total": "Залишок у початковому замовленні",
+    "Remove": "Видалити",
+    "Remove administrator access": "Прибрати доступ адміністратора",
+    "Remove banner image": "Прибрати зображення банера",
+    "Remove CRM administrator access for {{account}}?": "Прибрати доступ адміністратора CRM для {{account}}?",
+    "Remove discount": "Прибрати знижку",
+    "Remove its subcategories first.": "Спочатку видаліть її підкатегорії.",
+    "Rename": "Перейменувати",
+    "Rename category": "Перейменувати категорію",
+    "Repeat customers": "Повторні покупці",
+    "Repeat order_id 101 on two rows to put both items in one order. With a blank order_id, each row is a separate order. The note column is optional.": "Наприклад, order_id 101 у двох рядках об’єднає їх в одне замовлення. Якщо order_id порожній, кожен рядок стане окремим замовленням. Примітка (note) необов’язкова.",
+    "Replace categories with {{category}}": "Замінити категорії на «{{category}}»",
+    "Replacement handed over": "Заміну передано",
+    "requested": "Очікується товар",
+    "Required columns": "Обов’язкові стовпці",
+    "Resend code": "Надіслати код повторно",
+    "Resend in {{seconds}} s": "Повторно через {{seconds}} с",
+    "Reset settings": "Скинути налаштування",
+    "Resize banner": "Змінити розмір банера",
+    "Resolve the TTN attempt before splitting the order.": "Спочатку завершіть або закрийте спробу створення ТТН.",
+    "Restock demand": "Попит на надходження",
+    "Retry remaining orders": "Повторити решту замовлень",
+    "Return accounting only": "Облік підтвердженого повернення. Не виконує банківське відшкодування й не змінює залишки.",
+    "Return amount": "Сума повернення",
+    "Return cancelled items to stock": "Повернення товарів у наявність",
+    "Return or exchange": "Повернення або обмін",
+    "Return received goods to stock": "Повернути отриманий товар на склад",
+    "return_cancelled": "Скасовано",
+    "return_completed": "Завершено",
+    "return_received": "Товар отримано, очікується розрахунок",
+    "return_requested": "Очікується товар",
+    "Returns": "Повернення",
+    "Returns and size exchanges": "Повернення та обмін розміру",
+    "Revenue": "Виручка",
+    "Row {{row}}": "Рядок {{row}}",
+    "Sale": "Знижка",
+    "Sale −{{percent}}%": "Знижка −{{percent}}%",
+    "Sales trend": "Динаміка продажів",
+    "Save": "Зберегти",
+    "Save banner": "Зберегти банер",
+    "Save order to account": "Зберегти замовлення в акаунті",
+    "Save product": "Зберегти товар",
+    "Save settings": "Зберегти налаштування",
+    "Saved": "Збережено",
+    "Saving starts a new order allowance.": "Збереження встановить новий ліміт замовлень.",
+    "Saving…": "Збереження…",
+    "Search": "Пошук",
+    "Search by administrator or record ID": "Пошук за адміністратором або ID запису",
+    "Search by name or SKU": "Пошук товарів за назвою або артикулом",
+    "Search by name, phone, order or note": "Пошук за іменем, телефоном, замовленням або нотаткою",
+    "Search name, email or receipt": "Пошук за іменем, email або номером",
+    "Search orders by name, order number, TTN or phone": "Пошук за ім’ям, номером замовлення, ТТН або телефоном",
+    "Search products": "Пошук товарів за назвою",
+    "Secure checkout": "Безпечне оформлення",
+    "Secure payment page": "Захищена сторінка оплати",
+    "Select a product": "Оберіть товар",
+    "Select all on this page": "Вибрати всі на цій сторінці",
+    "Select an account": "Оберіть акаунт",
+    "Select an item to return.": "Виберіть товар для повернення.",
+    "Select customer": "Виберіть покупця",
+    "Select customers for broadcast": "Вибір клієнтів для розсилки",
+    "Select item": "Виберіть товар",
+    "Select order": "Вибрати замовлення",
+    "Select product": "Вибрати товар",
+    "Selected customers": "Вибрані клієнти",
+    "Selected customers: {{count}}": "Вибрано клієнтів: {{count}}",
+    "Selected orders": "Вибрані замовлення",
+    "Selected period": "Обраний період",
+    "Selected products": "Вибрані товари",
+    "Seller": "Продавець",
+    "Seller details and contacts": "Реквізити та контакти продавця",
+    "Send email": "Надіслати листа",
+    "Send email notification": "Надіслати сповіщення електронною поштою",
+    "Send push": "Надіслати push",
+    "Send push to all": "Надіслати push усім",
+    "Send SMS": "Надіслати SMS",
+    "Send SMS code": "Надіслати SMS-код",
+    "Send SMS to all": "Надіслати SMS усім",
+    "Send the refund through the payment provider.": "Надіслати повернення через платіжний сервіс.",
+    "Send this SMS to {{count}} customer numbers?": "Надіслати SMS на номери зі списку ({{count}})?",
+    "Sender": "Відправник",
+    "Sender name or company": "Ім’я відправника або компанія",
+    "Sender phone": "Телефон відправника",
+    "Sending…": "Надсилання…",
+    "Separate order #{{code}} created.": "Окреме замовлення №{{code}} створено.",
+    "Set as main image": "Зробити головним фото",
+    "Settings": "Налаштування",
+    "Settings sections": "Розділи налаштувань",
+    "Several variants match. Specify a unique SKU or product and size.": "Знайдено кілька варіантів. Вкажіть унікальний артикул або назву товару та розмір.",
+    "Shipment status": "Статус відправлення",
+    "Shipment status code": "Код статусу посилки",
+    "Shipment status updated at": "Дата оновлення статусу доставки",
+    "Shipment tracking refreshed": "Перевірено статус посилки",
+    "Shipping": "Доставка",
+    "Shipping cost is confirmed after dispatch.": "Вартість доставки уточнюється після відправлення.",
+    "Ships in 1–5 business days": "Відправлення протягом 1–5 робочих днів",
+    "Shop": "Магазин",
+    "Show all orders": "Показати всі замовлення",
+    "Show banner on homepage": "Показувати банер на головній сторінці",
+    "Show image {{number}}": "Показати зображення {{number}}",
+    "Show images and videos in full": "Показувати зображення та відео повністю",
+    "Show language switch in the header": "Показувати перемикач мов у шапці",
+    "Show theme switch next to language": "Показувати кнопку зміни теми поруч із мовою",
+    "Sign in": "Увійти",
+    "Sign in to get a restock notification": "Увійдіть, щоб отримати сповіщення про надходження",
+    "Sign in to view your orders and manage your details.": "Увійдіть, щоб переглядати замовлення та керувати своїми даними.",
+    "Sign in with the order phone number": "Увійти за номером із замовлення",
+    "Sign out": "Вийти",
+    "Sign-in and notifications": "Вхід і сповіщення",
+    "Signing in…": "Вхід…",
+    "Size": "Розмір",
+    "Size discount, %": "Знижка на розмір, %",
+    "Size exchange": "Обмін розміру",
+    "Size guide and measurements": "Розмірна сітка та заміри",
+    "Size guide image": "Фото розмірної сітки",
+    "Size guide images": "Зображення розмірної сітки",
+    "Sizes and stock": "Розміри та залишки",
+    "Sizes currently have different prices. Saving applies this price to all sizes.": "Розміри мають різні ціни. Після збереження ця ціна діятиме для всіх розмірів.",
+    "Skip and create TTNs": "Пропустити й створити ТТН",
+    "SKU": "Артикул",
+    "Slide {{current}} of {{total}}": "Слайд {{current}} з {{total}}",
+    "SMS code": "Код із SMS",
+    "SMS is billed by the provider.": "Оператор тарифікує SMS за своїми умовами.",
+    "SMS notifications are sent to the confirmed number in your profile.": "SMS надсилається на підтверджений номер у профілі.",
+    "SMS provider": "SMS-провайдер",
+    "SMS queued": "SMS додано до черги",
+    "SMS recipient list changed. Check it before sending.": "Одержувачі SMS змінилися. Перевірте їх перед надсиланням.",
+    "SMS recipients: {{count}}": "Одержувачів SMS: {{count}}",
+    "SMS requires a confirmed phone number.": "Для SMS потрібен підтверджений номер телефону.",
+    "Sold out": "Розпродано",
+    "Some Manto images could not be downloaded.": "Не вдалося завантажити частину зображень Manto.",
+    "Some settings could not be saved. Check the messages above and try again.": "Не вдалося зберегти деякі налаштування. Перевірте повідомлення вище та спробуйте ще раз.",
+    "Sort products": "Сортування товарів",
+    "Split order": "Розділити замовлення",
+    "Spreadsheet format": "Формат таблиці",
+    "Staff push notifications": "Push для команди",
+    "Staff SMS notifications": "SMS для команди",
+    "Start a refund of {{amount}} for this cancelled order?": "Почати повернення {{amount}} за це скасоване замовлення?",
+    "Start typing your city": "Почніть вводити місто",
+    "Stay up to date with your orders": "Стежте за замовленнями",
+    "Still awaiting payment": "Ще очікуємо оплату",
+    "Stock": "Залишки",
+    "Stock adjustment": "Коригування залишку",
+    "Stock correction": "Коригування",
+    "Stock filter": "Фільтр залишків",
+    "Stock for {{size}} changed while editing. Review the current quantity and save again.": "Залишок розміру {{size}} змінився під час редагування. Перевірте поточну кількість та збережіть ще раз.",
+    "Stock history": "Історія залишків",
+    "Stock operations": "Операції із залишком",
+    "Stock receipt": "Надходження",
+    "Stock return is being recorded.": "Фіксуємо повернення товарів у наявність.",
+    "Stock units": "Одиниць на складі",
+    "Stock update failed": "Не вдалося оновити залишок",
+    "Stock updated": "Залишок оновлено",
+    "Stock without sales in this period": "Залишки без продажів за цей період",
+    "Stock write-off": "Списання",
+    "Stock, units": "Залишок, шт.",
+    "Store contacts": "Контакти магазину",
+    "Store navigation": "Навігація магазину",
+    "Store not found": "Магазин не знайдено",
+    "Store owner": "Власник магазину",
+    "Store settings": "Налаштування магазину",
+    "Store temporarily unavailable": "Магазин тимчасово недоступний",
+    "Storefront": "Вітрина",
+    "Storefront theme": "Тема вітрини",
+    "Subcategories": "Підкатегорії",
+    "subscriptions": "підписок",
+    "Successful": "Успішні",
+    "Successful payments: {{percent}}%": "Успішні оплати: {{percent}}%",
+    "System": "Система",
+    "System theme": "Системна тема",
+    "Tags": "Теги",
+    "Tags separated by commas": "Теги через кому",
+    "tatami.culture account": "Акаунт tatami.culture",
+    "tatami.culture customer": "Клієнт tatami.culture",
+    "Tax registration number": "РНОКПП",
+    "Test mode": "Тестовий режим",
+    "Test payment": "Тестова оплата",
+    "Text {{text}}% · Media {{media}}%": "Текст {{text}}% · Медіа {{media}}%",
+    "Text and media": "Текст і медіа",
+    "Text background color": "Колір підкладки",
+    "Text background transparency": "Прозорість підкладки",
+    "Text color": "Колір тексту",
+    "Text only": "Лише текст",
+    "Text outline color": "Колір обведення тексту",
+    "Text outline width": "Товщина обведення тексту",
+    "Text over media": "Текст поверх медіа",
+    "Text shadow blur": "Розмиття тіні тексту",
+    "Thank you, {{name}}": "Дякуємо, {{name}}",
+    "The bank did not start this refund. You can try again.": "Банк не розпочав повернення. Можна повторити спробу.",
+    "The bank has not confirmed the refund state. Check its status again.": "Банк не підтвердив стан повернення. Перевірте статус знову.",
+    "The code is incorrect or has expired.": "Код неправильний або термін його дії минув.",
+    "The collection": "Колекція",
+    "The declared value is set automatically from the order total when the TTN is created.": "Під час створення ТТН оголошена вартість автоматично визначається за сумою замовлення.",
+    "The link must allow viewing without signing in. For private sheets, upload the file.": "Таблиця має відкриватися за посиланням без входу в Google. Приватну таблицю можна завантажити файлом.",
+    "The Manto link is no longer attached to this product.": "Цей товар більше не прив’язаний до посилання Manto.",
+    "The order note is too long.": "Примітка до замовлення надто довга.",
+    "The order total does not match its items. It cannot be split.": "Сума замовлення не збігається із сумою позицій. Розділити його неможливо.",
+    "The order weight is unavailable. Enter the parcel weight manually.": "Вага замовлення невідома. Введіть вагу посилки вручну.",
+    "The orders have different statuses. The list will show the selected order status: {{status}}.": "Замовлення мають різні статуси. У списку відображатиметься статус вибраного замовлення: {{status}}.",
+    "The orders listed below will be skipped.": "Замовлення зі списку нижче буде пропущено.",
+    "The original payment does not match the order": "Початкова оплата не відповідає замовленню",
+    "The payment has already been refunded or cannot be refunded automatically": "Оплату вже повернуто або її неможливо повернути автоматично",
+    "The payment is being processed. Check the order status shortly.": "Оплата обробляється. Перевірте статус замовлення трохи пізніше.",
+    "The payment provider could not confirm the invoice status. Try again shortly.": "Платіжна система не підтвердила стан рахунку. Спробуйте трохи пізніше.",
+    "The payment provider is not configured": "Платіжний сервіс не налаштовано",
+    "The payment provider rejected the refund": "Платіжний сервіс відхилив повернення",
+    "The previous request is still running. Check its status in a moment.": "Попередній запит ще обробляється. Оновіть статус трохи згодом.",
+    "The refund has changed or is still being processed. Check its status again.": "Дані повернення змінилися або воно ще обробляється. Перевірте статус знову.",
+    "The refund is pending confirmation. Use Check refund status.": "Очікуємо підтвердження повернення. Скористайтеся кнопкою «Перевірити статус повернення».",
+    "The refundable amount has changed. Reload the order and try again.": "Сума повернення змінилася. Оновіть замовлення та спробуйте ще раз.",
+    "The registered account is no longer linked to this customer": "Обліковий запис більше не пов’язаний із цим клієнтом",
+    "The selected items have changed. Refresh the order and try again.": "Вибрані позиції змінилися. Оновіть замовлення та спробуйте ще раз.",
+    "The spreadsheet has no order rows.": "У таблиці немає рядків із замовленнями.",
+    "The store owner’s access is protected.": "Доступ власника магазину захищено.",
+    "The storefront is unavailable right now.": "Вітрина наразі недоступна.",
+    "The TTN attempt was closed.": "Спробу створення ТТН закрито.",
+    "The TTN creation request is being processed.": "Запит на створення ТТН ще обробляється.",
+    "The TTN has changed. Refresh the order and try again.": "ТТН змінилася. Оновіть замовлення та спробуйте ще раз.",
+    "The TTN is being unlinked.": "Відв’язуємо ТТН.",
+    "The TTN of a completed order cannot be unlinked.": "Неможливо відв’язати ТТН від завершеного замовлення.",
+    "The TTN service must be updated to load dispatch locations.": "Оновіть сервіс ТТН, щоб завантажити дані про місце відправлення.",
+    "There is a payment record for at least one of these orders. Cancel and restore stock anyway?": "Для принаймні одного з цих замовлень є запис про оплату. Скасувати замовлення й повернути товари на склад?",
+    "There is a payment record for at least one of these orders. Change the status to {{status}} anyway?": "Для принаймні одного з цих замовлень є запис про оплату. Змінити статус на «{{status}}»?",
+    "There is no amount left to refund.": "За цим замовленням немає суми до повернення.",
+    "There is not enough stock to prepare the order.": "Недостатньо товару в наявності для підготовки замовлення.",
+    "These contacts appear at the bottom of the store.": "Ці контакти відображаються внизу магазину.",
+    "This account cannot be deleted from this store": "Цей акаунт не можна видалити з цього магазину",
+    "This action cannot be undone.": "Цю дію неможливо скасувати.",
+    "This category already exists.": "Така категорія вже існує.",
+    "This customer has no active push subscriptions.": "У цього клієнта немає активних підписок на push-сповіщення.",
+    "This does not subscribe you to marketing messages.": "Це не підписує вас на рекламні розсилки.",
+    "This includes valid numbers that customers have not confirmed. SMS is billed by the provider.": "У списку можуть бути непідтверджені номери. Оператор тарифікує SMS за своїми умовами.",
+    "This is an estimate. Your parcel may arrive earlier or take longer.": "Термін доставки орієнтовний. Посилка може приїхати раніше або затриматися.",
+    "This link leads to a different Manto product.": "Це посилання веде на інший товар Manto.",
+    "This Manto product is already in the catalogue. Import the link again to open it.": "Цей товар Manto вже є в каталозі. Імпортуйте посилання ще раз, щоб відкрити його.",
+    "This order already has a TTN.": "Це замовлення вже має ТТН.",
+    "This order cannot be saved because the checkout phone number is invalid.": "Замовлення не можна зберегти, бо під час оформлення вказано некоректний номер телефону.",
+    "This order could not be linked to this account.": "Не вдалося прив’язати це замовлення до акаунта.",
+    "This order has no TTN": "Замовлення не має ТТН",
+    "This order uses an older LiqPay payment link. Contact the store to manage the reservation.": "Замовлення має старе посилання LiqPay. Зверніться до магазину, щоб керувати резервом.",
+    "This payment method is no longer available.": "Цей спосіб оплати більше недоступний.",
+    "This product is linked to orders or stock history. Hide it from the storefront instead.": "Товар є в історії замовлень або залишків. Його можна приховати з вітрини.",
+    "This refund has already been recorded.": "Повернення коштів уже зафіксовано.",
+    "This reservation is no longer awaiting payment.": "Цей резерв більше не очікує оплати.",
+    "This setting becomes available after the database update.": "Це налаштування стане доступним після оновлення бази даних.",
+    "This size is no longer available. Reload the catalogue.": "Цей розмір більше недоступний. Оновіть каталог.",
+    "This TTN attempt is no longer current.": "Ця спроба створення ТТН більше не актуальна.",
+    "This TTN belongs to a different order number.": "Цю ТТН створено для іншого номера замовлення.",
+    "This TTN is already linked to an order.": "Цю ТТН уже прив’язано до замовлення.",
+    "This TTN is no longer supported. Unlink it and add a current TTN.": "Цю ТТН більше не підтримуємо. Відв’яжіть її та додайте актуальну ТТН.",
+    "To date": "До дати",
+    "Too many Nova Poshta requests. Wait a minute and try again.": "Нова пошта обмежила частоту запитів. Зачекайте хвилину й спробуйте ще раз.",
+    "Too many requests. Wait a minute and try again.": "Забагато запитів. Зачекайте хвилину й спробуйте ще раз.",
+    "Top products": "Найпопулярніші товари",
+    "Total": "Разом",
+    "Total after recorded refunds": "Сума після записаних повернень",
+    "Total item weight is {{weight}} g. Adjust it if needed.": "Загальна вага товарів — {{weight}} г. За потреби змініть її.",
+    "Total stock: {{count}}": "Загальний залишок: {{count}}",
+    "Track shipment": "Відстежити відправлення",
+    "Track your orders and receive delivery updates.": "Відстежуйте замовлення та отримуйте сповіщення про доставку.",
+    "Tracking interval in minutes": "Інтервал перевірки ТТН у хвилинах",
+    "Tracking number copied": "Номер ТТН скопійовано",
+    "Tracking status is being updated.": "Триває оновлення статусу відправлення.",
+    "Try again": "Спробувати ще раз",
+    "TTN": "ТТН",
+    "TTN attempt closed": "Закрито спробу створення ТТН",
+    "TTN created": "Створено ТТН",
+    "TTN created — status will appear after dispatch.": "ТТН створено — статус з’явиться після відправлення.",
+    "TTN created at": "Дата створення ТТН",
+    "TTN creation is still in progress.": "Створення ТТН ще триває.",
+    "TTN creation skipped for {{count}} orders": "Створення ТТН пропущено для замовлень: {{count}}",
+    "TTN creation timed out. Check the order and Nova Poshta before retrying.": "Не вдалося вчасно підтвердити створення ТТН. Перевірте замовлення та кабінет Нової пошти перед повторною спробою.",
+    "TTN linked": "Прив’язано ТТН",
+    "TTN linked to the order.": "ТТН прив’язано до замовлення.",
+    "TTN unlinked": "Відв’язано ТТН",
+    "TTN unlinked from the order.": "ТТН відв’язано від замовлення.",
+    "TTN will be added after dispatch.": "ТТН буде додано після відправлення.",
+    "TTNs created: {{count}}": "Створено ТТН: {{count}}",
+    "TTNs will be created automatically using the calculated weights and declared values. Orders to process: {{count}}.": "ТТН будуть створені автоматично з розрахованою вагою та оголошеною вартістю. Кількість замовлень: {{count}}.",
+    "Turn off push notifications": "Вимкнути push-сповіщення",
+    "Turn on notifications for order updates, tracking numbers and personal discounts.": "Увімкніть сповіщення про замовлення, готовність ТТН та персональні знижки.",
+    "Turn on Open as Web App if offered, then tap Add.": "Увімкніть «Відкрити як вебпрограму», якщо є такий перемикач, і натисніть «Додати».",
+    "Turn on push notifications": "Увімкнути push-сповіщення",
+    "Type city in Ukrainian": "Введіть назву міста українською",
+    "Ukrainian": "Українська",
+    "Uncategorized": "Без категорії",
+    "Unconfirmed phone": "Непідтверджений номер",
+    "Unit cost": "Собівартість одиниці",
+    "Unit cost, UAH": "Собівартість одиниці, грн",
+    "units": "од.",
+    "Units ordered": "Кількість одиниць",
+    "Units sold": "Продано, шт.",
+    "Unknown user": "Невідомий користувач",
+    "Unlink {{ttn}} from this shipment and stop tracking it here? Manage the shipping document in Nova Poshta.": "Відв’язати ТТН {{ttn}} від цієї посилки та припинити її відстеження в CRM? Керувати накладною можна в кабінеті Нової пошти.",
+    "Unlink the TTN before splitting the order.": "Відв’яжіть ТТН, перш ніж розділити замовлення.",
+    "Unlink the TTN from the primary order.": "Відв’яжіть ТТН з картки основного замовлення.",
+    "Unlink TTN": "Відв’язати ТТН",
+    "Unpaid · Reserved": "Не оплачено · Зарезервовано",
+    "Unsaved changes": "Незбережені зміни",
+    "Unsuccessful": "Неуспішні",
+    "Up to −{{percent}}%": "До −{{percent}}%",
+    "Update order status automatically": "Автоматично змінювати статус замовлення",
+    "Update order statuses automatically": "Автоматично оновлювати статуси замовлень",
+    "Update shipment statuses": "Оновити статуси відправлень",
+    "Update status": "Оновити статус",
+    "Updated": "Оновлено",
+    "Updated at": "Дата оновлення",
+    "Updating…": "Оновлення…",
+    "Upload a spreadsheet": "Завантажити таблицю",
+    "Upload images": "Завантажити зображення",
+    "Use 1–20 units per variant in each order.": "Вкажіть від 1 до 20 одиниць варіанта в одному замовленні.",
+    "Use a JPG, PNG, WebP, MP4, WebM or MOV file": "Виберіть файл JPG, PNG, WebP, MP4, WebM або MOV",
+    "Use a spreadsheet up to 5 MB.": "Оберіть таблицю розміром до 5 МБ.",
+    "Use a valid phone number with country code.": "Вкажіть дійсний номер телефону з кодом країни.",
+    "Use available stock": "Взяти зі складу",
+    "Use cash on delivery for a free order.": "Для безкоштовного замовлення оберіть оплату при отриманні.",
+    "Use Nova Poshta tracking to update order status. Parcel tracking continues when this setting is off.": "Оновлює статус замовлення за даними Нової пошти. Відстеження посилки працює й після вимкнення.",
+    "Use sku or product to identify each item. When matching by product name, add size if there are multiple variants.": "Для кожної позиції вкажіть артикул (sku) або назву товару (product). Якщо шукаєте за назвою і є кілька варіантів, вкажіть розмір (size).",
+    "Use the phone number from this order.": "Скористайтеся номером телефону, вказаним у замовленні.",
+    "Use this after the parcel is back and the items can be sold again.": "Підтвердьте повернення, коли посилка вже у вас і товари можна знову продавати.",
+    "Use up to 500 order rows per import.": "За один раз можна імпортувати до 500 рядків.",
+    "Used for variants with an empty cost field.": "Застосовується до варіантів, для яких собівартість не вказана.",
+    "Used or awaiting payment: {{used}} of {{limit}}": "Використано або очікує оплати: {{used}} з {{limit}}",
+    "user agreement": "угоду користувача",
+    "User agreement": "Угода користувача",
+    "Valid from": "Діє з",
+    "Valid through": "Діє до включно",
+    "Variant": "Варіант",
+    "Variant cost": "Собівартість варіанта",
+    "variants": "варіантів",
+    "Verify the TTN": "Перевірка ТТН",
+    "Verify your phone": "Підтвердження телефону",
+    "Version": "Редакція",
+    "Video must be 50 MB or smaller": "Розмір відео не має перевищувати 50 МБ",
+    "View all customer orders": "Усі замовлення клієнта",
+    "View cart": "Переглянути кошик",
+    "View customers": "До клієнтів",
+    "View in order history": "Переглянути в історії замовлень",
+    "View inventory": "До залишків",
+    "View orders": "До замовлень",
+    "Visibility": "Видимість",
+    "Visitors’ saved choices take priority. When the switch is hidden, everyone uses the default theme.": "Збережений вибір відвідувача має пріоритет. Якщо кнопку приховано, для всіх діє стандартна тема.",
+    "Waiting for payment confirmation…": "Очікуємо підтвердження оплати…",
+    "WAITING_FOR_STOCK": "Очікує надходження",
+    "Was the COD payment received for the selected completed orders?": "Чи отримано післяплату за вибрані завершені замовлення?",
+    "We will notify you in your account when this size is back in stock.": "Ми повідомимо у вашому кабінеті, коли цей розмір з’явиться в наявності.",
+    "We will use these details only to prepare and send your order.": "Ми використаємо ці дані лише для підготовки та відправлення замовлення.",
+    "Weight, g": "Вага, г",
+    "Welcome back": "З поверненням",
+    "When a translation is blank, the store shows the text from the other language.": "Якщо переклад не заповнено, магазин покаже текст іншою мовою.",
+    "Where will the unallocated items for the reopened orders come from?": "Звідки взяти товари для відновлених замовлень?",
+    "Width, cm": "Ширина, см",
+    "With an active discount": "З активною знижкою",
+    "With multiple orders in their history": "Мають кілька замовлень в історії",
+    "With no payment methods available, customers cannot place orders.": "Якщо немає доступних способів оплати, покупці не зможуть оформити замовлення.",
+    "Without banner images, the banner shows new arrivals and products on sale.": "Якщо зображення банера не додані, показуватимуться фото новинок і товарів зі знижкою.",
+    "Without sales": "Без продажів",
+    "Without TTN": "Без ТТН",
+    "You can add up to {{count}} size guide images.": "Можна додати до {{count}} зображень розмірної сітки.",
+    "You can now create a new TTN for this order.": "Тепер можна створити нову ТТН для цього замовлення.",
+    "You cannot change your own administrator access": "Ви не можете змінити власний доступ адміністратора",
+    "Your account": "Ваш обліковий запис",
+    "Your account uses a different phone number from this order.": "Номер телефону в акаунті відрізняється від номера в замовленні.",
+    "Your details and orders, kept together.": "Ваші дані та замовлення в одному місці.",
+    "Your discount changed. Review your cart and try again.": "Ваша знижка змінилася. Перевірте кошик і спробуйте ще раз.",
+    "Your order": "Ваше замовлення",
+    "Your purchases": "Ваші покупки",
+    "Your selected items will appear here.": "Тут з’являться товари, які ви оберете.",
+    "Your selection": "Обрані товари",
+    "Your session has expired. Please sign in again.": "Термін дії сеансу минув. Увійдіть знову.",
+    "Your store, in one place.": "Усе для керування магазином — в одному місці.",
+    "Change the locale code in the template before uploading.": "Змініть код мови в шаблоні перед завантаженням.",
+    "Change the locale and name in the JSON file. Translate the values and keep the keys and placeholders. Uploading the same locale replaces its translations.": "Змініть код мови та її назву у файлі JSON. Перекладіть значення, зберігши ключі та змінні. Файл із тим самим кодом замінить наявний переклад.",
+    "Choose language": "Вибрати мову",
+    "Could not load the language.": "Не вдалося завантажити мову.",
+    "Could not load the languages.": "Не вдалося завантажити список мов.",
+    "Could not remove the language.": "Не вдалося видалити мову.",
+    "Could not upload the language.": "Не вдалося додати мову.",
+    "Download English language template": "Завантажити англійський шаблон",
+    "Invalid language file.": "Некоректний файл мови.",
+    "Language files must be 256 KB or smaller.": "Файл мови має бути не більше 256 КБ.",
+    "Language icon (optional)": "Іконка мови (необов’язково)",
+    "Language JSON file": "Файл мови JSON",
+    "Language pack": "Мовний пакет",
+    "Language uploaded.": "Мову додано.",
+    "Language removed.": "Мову видалено.",
+    "PNG, WebP or JPEG up to 16 KB. You can also set an emoji in the JSON file.": "PNG, WebP або JPEG до 16 КБ. Також можна вказати емодзі у файлі JSON.",
+    "Remove language {{name}}": "Видалити мову {{name}}",
+    "Upload language": "Додати мову",
+    "Use a PNG, WebP or JPEG icon up to 16 KB.": "Виберіть іконку PNG, WebP або JPEG до 16 КБ.",
+    "Use an emoji or a PNG, WebP or JPEG icon up to 16 KB.": "Використайте емодзі або іконку PNG, WebP чи JPEG до 16 КБ."
+  }
+}
+$uk_language$::jsonb))
+insert into public.storefront_language_packs (store_id, locale, name, icon, translations)
+select s.id, pack->>'locale', pack->>'name', pack->>'icon', pack->'translations'
+from public.shop_settings s cross join seed
+on conflict (store_id, locale) do nothing;
+
+create trigger crm_audit_change after insert or update or delete on public.storefront_language_packs
+  for each row execute function public.capture_crm_audit_change('settings');
+
+notify pgrst, 'reload schema';
+
+-- 20261129223000_storefront_default_language_packs.sql
+alter table public.storefront_theme_settings
+  drop constraint storefront_theme_settings_default_language_check,
+  add constraint storefront_theme_settings_default_language_check check (
+    default_language = 'auto'
+    or (
+      char_length(default_language) <= 35
+      and default_language ~ '^[a-z]{2,8}(-[a-z0-9]{1,8})*$'
+      and default_language not in ('cimode', 'dev')
+    )
+  );
+
+create function public.reset_removed_storefront_default_language()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.storefront_theme_settings
+  set default_language = 'en'
+  where store_id = old.store_id and default_language = old.locale;
+  return old;
+end;
+$$;
+
+revoke all on function public.reset_removed_storefront_default_language() from public, anon, authenticated;
+
+create trigger reset_storefront_default_language
+  after delete on public.storefront_language_packs
+  for each row execute function public.reset_removed_storefront_default_language();
+
+notify pgrst, 'reload schema';
+
+-- 20261129231000_catalog_content_translations.sql
+alter table public.products add column translations jsonb not null default '{}'::jsonb
+  check (jsonb_typeof(translations) = 'object');
+alter table public.categories add column translations jsonb not null default '{}'::jsonb
+  check (jsonb_typeof(translations) = 'object');
+
+create function public.legacy_catalog_translations(row_data jsonb)
+returns jsonb language sql immutable set search_path = '' as $$
+  select jsonb_build_object(
+    'en', jsonb_strip_nulls(jsonb_build_object(
+      'name', coalesce(nullif(row_data->>'name_en', ''),
+        case when btrim(coalesce(row_data->>'name_uk', '')) = '' then row_data->>'name' end),
+      'description', coalesce(nullif(row_data->>'description_en', ''),
+        case when btrim(coalesce(row_data->>'description_uk', '')) = '' then row_data->>'description' end),
+      'sizeGuide', nullif(row_data->>'size_guide_en', ''),
+      'composition', nullif(row_data->>'composition_en', ''),
+      'careInstructions', nullif(row_data->>'care_instructions_en', '')
+    )),
+    'uk', jsonb_strip_nulls(jsonb_build_object(
+      'name', nullif(row_data->>'name_uk', ''),
+      'description', nullif(row_data->>'description_uk', ''),
+      'sizeGuide', nullif(row_data->>'size_guide', ''),
+      'composition', nullif(row_data->>'composition', ''),
+      'careInstructions', nullif(row_data->>'care_instructions', '')
+    ))
+  );
+$$;
+
+create function public.legacy_banner_translations(settings jsonb)
+returns jsonb language sql immutable set search_path = '' as $$
+  select jsonb_build_object(
+    'en', jsonb_strip_nulls(jsonb_build_object(
+      'kicker', nullif(settings->>'kicker_en', ''),
+      'title', nullif(settings->>'title_en', ''),
+      'description', nullif(settings->>'description_en', '')
+    )),
+    'uk', jsonb_strip_nulls(jsonb_build_object(
+      'kicker', nullif(settings->>'kicker_uk', ''),
+      'title', nullif(settings->>'title_uk', ''),
+      'description', nullif(settings->>'description_uk', '')
+    ))
+  );
+$$;
+
+-- Preserve the storefront sort order and audit history during the backfill.
+alter table public.products disable trigger products_updated;
+alter table public.products disable trigger crm_audit_change;
+alter table public.categories disable trigger crm_audit_change;
+alter table public.storefront_banners disable trigger crm_audit_change;
+alter table public.storefront_language_packs disable trigger crm_audit_change;
+
+update public.products p set translations = public.legacy_catalog_translations(to_jsonb(p));
+update public.categories c set translations = public.legacy_catalog_translations(to_jsonb(c));
+update public.storefront_banners set
+  desktop_settings = jsonb_set(desktop_settings, '{translations}', public.legacy_banner_translations(desktop_settings)),
+  mobile_settings = jsonb_set(mobile_settings, '{translations}', public.legacy_banner_translations(mobile_settings))
+where desktop_settings is not null or mobile_settings is not null;
+
+update public.storefront_language_packs set translations = jsonb_build_object(
+  'Translations', 'Переклади',
+  'Translation language', 'Мова перекладу',
+  'Translation missing', 'Немає перекладу',
+  'Partially translated', 'Частково перекладено',
+  'Translated', 'Перекладено',
+  'Missing text uses the English translation if available.', 'Якщо перекладу немає, вітрина показує англійський текст за його наявності.'
+) || translations
+where locale = 'uk';
+
+alter table public.products enable trigger products_updated;
+alter table public.products enable trigger crm_audit_change;
+alter table public.categories enable trigger crm_audit_change;
+alter table public.storefront_banners enable trigger crm_audit_change;
+alter table public.storefront_language_packs enable trigger crm_audit_change;
+
+-- Keep earlier CRM sessions able to edit English and Ukrainian during rollout.
+create function public.sync_legacy_catalog_translations()
+returns trigger language plpgsql set search_path = '' as $$
+declare legacy jsonb := public.legacy_catalog_translations(to_jsonb(new));
+begin
+  if tg_op = 'INSERT' then
+    if new.translations = '{}'::jsonb then new.translations := legacy; end if;
+  elsif new.translations = old.translations and legacy <> public.legacy_catalog_translations(to_jsonb(old)) then
+    new.translations := (new.translations - 'en' - 'uk') || legacy;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger sync_legacy_catalog_translations
+before insert or update of name, name_en, name_uk, description, description_en, description_uk,
+  size_guide, size_guide_en, composition, composition_en, care_instructions, care_instructions_en on public.products
+for each row execute function public.sync_legacy_catalog_translations();
+
+create trigger sync_legacy_catalog_translations
+before insert or update of name, name_en, name_uk on public.categories
+for each row execute function public.sync_legacy_catalog_translations();
+
+create function public.sync_legacy_banner_device(settings jsonb, previous jsonb)
+returns jsonb language sql immutable set search_path = '' as $$
+  select case
+    when settings is null then null
+    when not (settings ? 'translations') or (
+      settings->'translations' is not distinct from previous->'translations'
+      and public.legacy_banner_translations(settings) <> public.legacy_banner_translations(previous)
+    ) then jsonb_set(settings, '{translations}',
+      (coalesce(previous->'translations', '{}'::jsonb) - 'en' - 'uk') || public.legacy_banner_translations(settings))
+    else settings
+  end;
+$$;
+
+create function public.sync_legacy_banner_translations()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  new.desktop_settings := public.sync_legacy_banner_device(new.desktop_settings, old.desktop_settings);
+  new.mobile_settings := public.sync_legacy_banner_device(new.mobile_settings, old.mobile_settings);
+  return new;
+end;
+$$;
+
+create trigger sync_legacy_banner_translations
+before insert or update of desktop_settings, mobile_settings on public.storefront_banners
+for each row execute function public.sync_legacy_banner_translations();
+
+create or replace function public.duplicate_catalog_product(p_product uuid)
+returns uuid language plpgsql security invoker set search_path = '' as $$
+declare
+  source public.products;
+  copy_id uuid;
+begin
+  select * into source from public.products where id = p_product;
+  if not found or not coalesce(public.is_store_member(source.store_id), false) then
+    raise exception 'Manager access required';
+  end if;
+
+  insert into public.products (
+    store_id, category_id, name, description, is_active, position,
+    size_guide, composition, care_instructions, size_guide_image_url,
+    name_uk, name_en, description_uk, description_en, weight_grams,
+    size_guide_en, composition_en, care_instructions_en,
+    size_guide_extra_image_urls, discount_percent, stack_customer_discount, translations
+  ) values (
+    source.store_id, source.category_id, source.name, source.description, false, source.position,
+    source.size_guide, source.composition, source.care_instructions, source.size_guide_image_url,
+    source.name_uk, source.name_en, source.description_uk, source.description_en, source.weight_grams,
+    source.size_guide_en, source.composition_en, source.care_instructions_en,
+    source.size_guide_extra_image_urls, source.discount_percent, source.stack_customer_discount, source.translations
+  )
+  returning id into copy_id;
+
+  perform public.set_catalog_product_categories(array[copy_id], array(
+    select pc.category_id from public.product_categories pc
+    where pc.product_id = p_product
+    order by (pc.category_id = source.category_id) desc nulls last, pc.category_id
+  ));
+
+  insert into public.product_variants (product_id, name, sku, price, compare_at_price, stock_quantity, is_preorder, position, low_stock_threshold, discount_percent, stack_customer_discount, allow_out_of_stock)
+  select copy_id, name, null, price, compare_at_price, 0, is_preorder, position, low_stock_threshold, discount_percent, stack_customer_discount, allow_out_of_stock
+  from public.product_variants where product_id = p_product;
+  insert into public.product_images (product_id, public_url, storage_path, position)
+  select copy_id, public_url, storage_path, position from public.product_images where product_id = p_product;
+  return copy_id;
+end;
+$$;
+
+create or replace function public.storefront_catalog_metadata(p_store_id uuid)
+returns jsonb language sql stable set search_path = ''
+as $$
+  with published as materialized (
+    select p.id, p.name, p.name_uk, p.name_en, p.translations, p.is_new, p.created_at,
+      exists (select from public.storefront_variant_prices v where v.product_id = p.id and v.is_discount) as on_sale
+    from public.products p where p.store_id = p_store_id and p.is_active
+  )
+  select jsonb_build_object(
+    'categories', coalesce((
+      select jsonb_agg(to_jsonb(c) order by c.position, c.id) from public.categories c
+      where c.store_id = p_store_id and exists (
+        select from public.storefront_category_links link where link.store_id = p_store_id and link.category_id = c.id
+      )
+    ), '[]'::jsonb),
+    'sizes', coalesce((select jsonb_agg(distinct btrim(v.name))
+      from published p join public.product_variants v on v.product_id = p.id where btrim(v.name) <> ''), '[]'::jsonb),
+    'hasNewArrivals', exists (select from published where is_new),
+    'hasDiscountedProducts', exists (select from published where on_sale),
+    'bannerProducts', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'name_uk', p.name_uk, 'name_en', p.name_en, 'url', img.public_url,
+        'translations', coalesce((select jsonb_object_agg(translation.key, jsonb_build_object('name', translation.value->>'name'))
+          from jsonb_each(p.translations) translation where btrim(translation.value->>'name') <> ''), '{}'::jsonb))
+        order by p.is_new desc, p.created_at desc, p.id)
+      from published p cross join lateral (
+        select i.public_url from public.product_images i where i.product_id = p.id order by i.position, i.id limit 1
+      ) img where (p.is_new or p.on_sale) and img.public_url <> ''
+    ), '[]'::jsonb)
+  );
+$$;
+
+create or replace function public.storefront_catalog_page_filtered(
+  p_store_id uuid, p_search text default '', p_size text default '', p_sort text default 'recently-updated',
+  p_category_id uuid default null, p_collection text default 'all', p_limit integer default 24,
+  p_after_price bigint default null, p_after_updated_at timestamptz default null, p_after_id uuid default null,
+  p_in_stock boolean default false
+) returns jsonb language sql stable set search_path = ''
+as $$
+  with settings as (
+    select lower(btrim(coalesce(p_search, ''))) as search, btrim(coalesce(p_size, '')) as size,
+      greatest(1, least(48, coalesce(p_limit, 24))) as batch_size
+  ), matches as materialized (
+    select p.id, p.updated_at,
+      case p_sort
+        when 'price-low' then coalesce(prices.lowest::bigint, 2147483648)
+        when 'price-high' then coalesce(-prices.lowest::bigint, 2147483648)
+        else 0 end as price_key
+    from public.products p cross join settings s
+    left join lateral (
+      select min(v.price) as lowest from public.storefront_variant_prices v
+      where v.product_id = p.id and p_sort in ('price-low', 'price-high')
+    ) prices on true
+    where p.store_id = p_store_id and p.is_active
+      and (p_collection <> 'new' or p.is_new)
+      and (p_category_id is null or exists (
+        select from public.storefront_category_links c where c.store_id = p_store_id
+          and c.product_id = p.id and c.category_id = p_category_id
+      ))
+      and (s.search = '' or strpos(lower(p.name), s.search) > 0 or strpos(lower(p.name_uk), s.search) > 0 or strpos(lower(p.name_en), s.search) > 0
+        or exists (
+          select from jsonb_each(p.translations) translation
+          where strpos(lower(translation.value->>'name'), s.search) > 0
+        ))
+      and ((s.size = '' and p_collection <> 'sale' and not coalesce(p_in_stock, false)) or exists (
+        select from public.storefront_variant_prices v where v.product_id = p.id
+          and (s.size = '' or btrim(v.name) = s.size)
+          and (p_collection <> 'sale' or v.is_discount)
+          and (not coalesce(p_in_stock, false) or exists (
+            select from public.product_variants stock where stock.id = v.id and public.catalog_stock_quantity(stock) > 0
+          ))
+      ))
+  ), windowed as materialized (
+    select matches.*
+    from matches
+    where p_after_id is null or price_key > p_after_price or (price_key = p_after_price and (
+      updated_at < p_after_updated_at or (updated_at = p_after_updated_at and id > p_after_id)
+    ))
+    order by price_key, updated_at desc, id
+    limit (select batch_size + 1 from settings)
+  ), page_ids as materialized (
+    select * from windowed order by price_key, updated_at desc, id limit (select batch_size from settings)
+  )
+  select jsonb_build_object(
+    'total', (select count(*) from matches),
+    'rows', coalesce((select jsonb_agg(public.storefront_product_payload(id) order by price_key, updated_at desc, id) from page_ids), '[]'::jsonb),
+    'next_cursor', case when (select count(*) from windowed) > (select batch_size from settings) then (
+      select jsonb_build_object('price', price_key, 'updatedAt', updated_at, 'id', id)
+      from page_ids order by price_key desc, updated_at, id desc limit 1
+    ) end
+  );
+$$;
+
+create or replace function public.storefront_catalog_page(
+  p_store_id uuid, p_search text default '', p_size text default '', p_sort text default 'recently-updated',
+  p_category_id uuid default null, p_collection text default 'all', p_limit integer default 24,
+  p_after_price bigint default null, p_after_updated_at timestamptz default null, p_after_id uuid default null
+) returns jsonb language sql stable set search_path = ''
+as $$
+  with settings as (
+    select lower(btrim(coalesce(p_search, ''))) as search, btrim(coalesce(p_size, '')) as size,
+      greatest(1, least(48, coalesce(p_limit, 24))) as batch_size
+  ), matches as materialized (
+    select p.id, p.updated_at,
+      case p_sort
+        when 'price-low' then coalesce(prices.lowest::bigint, 2147483648)
+        when 'price-high' then coalesce(-prices.lowest::bigint, 2147483648)
+        else 0 end as price_key
+    from public.products p cross join settings s
+    left join lateral (
+      select min(v.price) as lowest from public.storefront_variant_prices v
+      where v.product_id = p.id and p_sort in ('price-low', 'price-high')
+    ) prices on true
+    where p.store_id = p_store_id and p.is_active
+      and (p_collection <> 'new' or p.is_new)
+      and (p_category_id is null or exists (
+        select from public.storefront_category_links c where c.store_id = p_store_id
+          and c.product_id = p.id and c.category_id = p_category_id
+      ))
+      and (s.search = '' or strpos(lower(p.name), s.search) > 0 or strpos(lower(p.name_uk), s.search) > 0 or strpos(lower(p.name_en), s.search) > 0
+        or exists (
+          select from jsonb_each(p.translations) translation
+          where strpos(lower(translation.value->>'name'), s.search) > 0
+        ))
+      and ((s.size = '' and p_collection <> 'sale') or exists (
+        select from public.storefront_variant_prices v where v.product_id = p.id
+          and (s.size = '' or btrim(v.name) = s.size)
+          and (p_collection <> 'sale' or v.is_discount)
+      ))
+  ), windowed as materialized (
+    select matches.*
+    from matches
+    where p_after_id is null or price_key > p_after_price or (price_key = p_after_price and (
+      updated_at < p_after_updated_at or (updated_at = p_after_updated_at and id > p_after_id)
+    ))
+    order by price_key, updated_at desc, id
+    limit (select batch_size + 1 from settings)
+  ), page_ids as materialized (
+    select * from windowed order by price_key, updated_at desc, id limit (select batch_size from settings)
+  )
+  select jsonb_build_object(
+    'total', (select count(*) from matches),
+    'rows', coalesce((select jsonb_agg(public.storefront_product_payload(id) order by price_key, updated_at desc, id) from page_ids), '[]'::jsonb),
+    'next_cursor', case when (select count(*) from windowed) > (select batch_size from settings) then (
+      select jsonb_build_object('price', price_key, 'updatedAt', updated_at, 'id', id)
+      from page_ids order by price_key desc, updated_at, id desc limit 1
+    ) end
+  );
+$$;
+
+create or replace function public.crm_catalog_page(
+  p_store_id uuid, p_page integer, p_page_size integer, p_search text default '',
+  p_filter text default 'all', p_category_id uuid default null
+) returns jsonb language plpgsql stable security definer set search_path = ''
+as $$
+declare search text := lower(btrim(coalesce(p_search, '')));
+begin
+  if not public.is_store_member(p_store_id) then
+    raise insufficient_privilege using message = 'Store staff access required';
+  end if;
+  return (
+    with matches as materialized (
+      select p.id, p.created_at from public.products p
+      where p.store_id = p_store_id
+        and (p_category_id is null or p.category_id = p_category_id or exists (
+          select from public.product_categories c where c.product_id = p.id and c.store_id = p_store_id and c.category_id = p_category_id
+        ))
+        and (search = '' or strpos(lower(p.name), search) > 0 or strpos(lower(p.name_uk), search) > 0
+          or strpos(lower(p.name_en), search) > 0 or exists (
+          select from jsonb_each(p.translations) translation
+          where strpos(lower(translation.value->>'name'), search) > 0
+        ) or exists (
+            select from public.product_variants v where v.product_id = p.id and strpos(lower(v.sku), search) > 0
+          ))
+        and (case p_filter
+          when 'all' then true
+          when 'published' then p.is_active
+          when 'hidden' then not p.is_active
+          when 'stock' then exists (select from public.product_variants v where v.product_id = p.id)
+          when 'low-stock' then exists (select from public.product_variants v where v.product_id = p.id and v.stock_quantity::bigint + coalesce((select s.quantity from public.variant_supplier_stock s where s.variant_id = v.id), 0) < v.low_stock_threshold)
+          when 'out-of-stock' then exists (select from public.product_variants v where v.product_id = p.id and v.stock_quantity = 0 and not exists (
+            select from public.variant_supplier_stock s where s.variant_id = v.id and s.quantity > 0
+          ))
+          else false end)
+    ), totals as (select count(*) as matches from matches),
+    paging as (
+      select totals.matches, w.* from totals cross join lateral public.crm_page_window(totals.matches, p_page, p_page_size) w
+    ), page_ids as (
+      select id, created_at from matches order by created_at desc, id desc
+      limit (select page_size from paging) offset (select row_offset from paging)
+    )
+    select jsonb_build_object('total', paging.matches, 'page', paging.page, 'rows', coalesce((
+      select jsonb_agg(to_jsonb(p) || jsonb_build_object(
+        'product_costs', (select to_jsonb(c) from public.product_costs c where c.product_id = p.id),
+        'product_categories', coalesce((select jsonb_agg(jsonb_build_object('category_id', c.category_id))
+          from public.product_categories c where c.product_id = p.id and c.store_id = p_store_id), '[]'::jsonb),
+        'product_images', coalesce((select jsonb_agg(to_jsonb(i) order by i.position, i.id)
+          from public.product_images i where i.product_id = p.id), '[]'::jsonb),
+        'product_variants', coalesce((select jsonb_agg(to_jsonb(v) || jsonb_build_object(
+          'variant_costs', (select to_jsonb(c) from public.variant_costs c where c.variant_id = v.id),
+          'variant_supplier_stock', (select jsonb_build_object('quantity', s.quantity)
+            from public.variant_supplier_stock s where s.variant_id = v.id)
+        ) order by v.position, v.id) from public.product_variants v where v.product_id = p.id), '[]'::jsonb)
+      ) order by p.created_at desc, p.id desc)
+      from page_ids ids join public.products p on p.id = ids.id
+    ), '[]'::jsonb)) from paging
+  );
+end;
+$$;
+
+notify pgrst, 'reload schema';
+
+-- 20261203120000_allow_delete_products_without_orders.sql
+create or replace function public.delete_catalog_product(p_store_id uuid, p_product_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not coalesce(public.is_store_member(p_store_id), false) then
+    raise exception 'Manager access required' using errcode = '42501';
+  end if;
+
+  perform 1
+  from public.products
+  where id = p_product_id and store_id = p_store_id
+  for update;
+  if not found then return false; end if;
+
+  perform 1
+  from public.product_variants
+  where product_id = p_product_id
+  order by id
+  for update;
+
+  if exists (
+    select 1 from public.order_items i
+    where i.product_id = p_product_id
+      or i.variant_id in (select v.id from public.product_variants v where v.product_id = p_product_id)
+  ) or exists (
+    select 1
+    from public.item_returns r
+    where r.replacement_variant in (select v.id from public.product_variants v where v.product_id = p_product_id)
+  ) then
+    raise exception 'Product is used in order history' using errcode = '23503';
+  end if;
+
+  update public.product_variants
+  set stock_quantity = 0
+  where product_id = p_product_id and stock_quantity <> 0;
+
+  delete from public.stock_adjustment_requests
+  where variant_id in (select v.id from public.product_variants v where v.product_id = p_product_id);
+
+  delete from public.stock_movements
+  where variant_id in (select v.id from public.product_variants v where v.product_id = p_product_id);
+
+  delete from public.products where id = p_product_id and store_id = p_store_id;
+  return found;
+end;
+$$;
+
+revoke all on function public.delete_catalog_product(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.delete_catalog_product(uuid, uuid) to authenticated;
+notify pgrst, 'reload schema';
+
+-- 20261216194500_restore_manto_product_media.sql
+create function public.restore_manto_product_media(
+  p_store_id uuid,
+  p_product_id uuid,
+  p_manto_product_id text,
+  p_photo_paths text[],
+  p_size_guide_path text default null
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  legacy_prefix constant text := 'https://qdahhrhhuoupkdjhiygx.supabase.co/storage/v1/object/public/product-images/';
+  r2_prefix constant text := 'https://media.tatamiculture.com/product-images/';
+  permitted_path text := '^r2:products/' || p_product_id || '/[0-9a-f]{64}\.(jpg|jpeg|png|webp)$';
+  current_guide text;
+  photo_count integer := 0;
+  size_guide_restored boolean := false;
+  append_position integer;
+begin
+  if not public.is_store_member(p_store_id) then
+    raise exception 'Access denied' using errcode = '42501';
+  end if;
+
+  select p.size_guide_image_url into current_guide
+  from public.products p
+  where p.id = p_product_id and p.store_id = p_store_id
+  for update;
+  if not found or not exists (
+    select 1 from public.manto_product_sources s
+    where s.product_id = p_product_id and s.store_id = p_store_id and s.manto_product_id = p_manto_product_id
+  ) then
+    raise exception 'The Manto link is no longer attached to this product.';
+  end if;
+
+  if coalesce(cardinality(p_photo_paths), 0) not between 1 and 16
+    or exists (select 1 from unnest(p_photo_paths) f(path) where f.path is null or f.path !~ permitted_path)
+    or (p_size_guide_path is not null and p_size_guide_path !~ permitted_path) then
+    raise exception 'Invalid product media path.' using errcode = '22023';
+  end if;
+
+  -- Existing R2 and external images may be custom photos. Keep them even if the
+  -- supplier has removed or replaced photos since the original import.
+  if not exists (select 1 from public.product_images i where i.product_id = p_product_id)
+    or exists (select 1 from public.product_images i where i.product_id = p_product_id and starts_with(i.public_url, legacy_prefix)) then
+    delete from public.product_images i
+    where i.product_id = p_product_id and starts_with(i.public_url, legacy_prefix);
+
+    select coalesce(max(i.position), -1) + 1 into append_position
+    from public.product_images i where i.product_id = p_product_id;
+
+    insert into public.product_images (product_id, storage_path, public_url, position)
+    select p_product_id, f.path, r2_prefix || substr(f.path, 4), append_position + row_number() over (order by f.first_position)::integer - 1
+    from (select path, min(position) as first_position from unnest(p_photo_paths) with ordinality as supplied(path, position) group by path) f
+    where not exists (select 1 from public.product_images i where i.product_id = p_product_id and i.storage_path = f.path);
+
+    get diagnostics photo_count = row_count;
+  end if;
+
+  if p_size_guide_path is not null and (coalesce(current_guide, '') = '' or starts_with(current_guide, legacy_prefix)) then
+    update public.products
+    set size_guide_image_url = r2_prefix || substr(p_size_guide_path, 4)
+    where id = p_product_id;
+    size_guide_restored := true;
+  end if;
+
+  return jsonb_build_object('photos', photo_count, 'size_guide_restored', size_guide_restored);
+end;
+$$;
+
+revoke all on function public.restore_manto_product_media(uuid, uuid, text, text[], text) from public, anon;
+grant execute on function public.restore_manto_product_media(uuid, uuid, text, text[], text) to authenticated;
+
+-- 20261216200000_reduce_idle_background_checks.sql
+create function public.set_customer_delivery_job_cadence(p_channel text, p_wake boolean default false)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  job_name text;
+  next_schedule text;
+  pending boolean;
+begin
+  if p_channel not in ('sms', 'push') or p_channel is null then
+    raise invalid_parameter_value;
+  end if;
+  job_name := 'tatami-customer-' || p_channel;
+
+  -- Serialize a job going idle with inserts that wake it. Both channels use
+  -- the same lock because one order can enqueue both types in a transaction.
+  perform pg_advisory_xact_lock(1952088412, 1);
+
+  if p_wake then
+    pending := true;
+  elsif p_channel = 'sms' then
+    select exists (
+      select 1 from public.customer_sms_deliveries d
+      join public.shop_settings s on s.id = d.store_id
+      where d.claimed_at is null and d.created_at > now() - interval '1 day'
+        and (d.topic <> 'order' or s.order_sms_enabled)
+        and (d.topic <> 'restock' or s.restock_sms_enabled)
+    ) into pending;
+  else
+    select exists (
+      select 1 from public.customer_push_deliveries d
+      where d.attempts < 4 and d.created_at > now() - interval '1 day'
+    ) into pending;
+  end if;
+
+  next_schedule := case when pending then '* * * * *' else '*/15 * * * *' end;
+  perform cron.alter_job(j.jobid, schedule := next_schedule)
+  from cron.job j
+  where j.jobname = job_name and j.username = current_user and j.active
+    and j.schedule <> next_schedule;
+end;
+$$;
+
+create function public.wake_customer_delivery_job()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if exists (select 1 from queued_deliveries) then
+    perform public.set_customer_delivery_job_cadence(tg_argv[0], true);
+  end if;
+  return null;
+exception when others then
+  -- The periodic scan still sees queued rows if the wake-up fails. Keep a
+  -- temporary scheduler failure from rolling back a checkout or stock update.
+  raise warning 'Could not wake customer delivery job (SQLSTATE %)', sqlstate;
+  return null;
+end;
+$$;
+
+create trigger wake_customer_sms_job after insert on public.customer_sms_deliveries
+  referencing new table as queued_deliveries for each statement
+  execute function public.wake_customer_delivery_job('sms');
+
+create trigger wake_customer_push_job after insert on public.customer_push_deliveries
+  referencing new table as queued_deliveries for each statement
+  execute function public.wake_customer_delivery_job('push');
+
+-- Check both queues on the same quarter-hour boundaries when idle. Keep a
+-- minute cadence while batches are pending, including future push retries.
+select cron.alter_job(j.jobid, command :=
+  'select public.run_customer_sms_job(); select public.set_customer_delivery_job_cadence(''sms'');')
+from cron.job j where j.jobname = 'tatami-customer-sms' and j.username = current_user;
+
+select cron.alter_job(j.jobid, command :=
+  'select public.run_customer_push_job(); select public.set_customer_delivery_job_cadence(''push'');')
+from cron.job j where j.jobname = 'tatami-customer-push' and j.username = current_user;
+
+select public.set_customer_delivery_job_cadence('sms');
+select public.set_customer_delivery_job_cadence('push');
+
+-- Keep the phase of the previous dispatch. Cron can represent intervals that
+-- divide an hour or a day evenly; other intervals retain the due-time check.
+create function public.nova_poshta_tracking_cron(p_minutes integer, p_last_run timestamp without time zone)
+returns text language plpgsql immutable strict set search_path = '' as $$
+declare
+  minute_of_hour integer := extract(minute from p_last_run)::integer;
+  hour_of_day integer := extract(hour from p_last_run)::integer;
+  interval_hours integer;
+begin
+  if p_minutes between 2 and 59 and mod(60, p_minutes) = 0 then
+    return format('%s-59/%s * * * *', mod(minute_of_hour, p_minutes), p_minutes);
+  end if;
+  if p_minutes = 60 then
+    return format('%s * * * *', minute_of_hour);
+  end if;
+  if p_minutes = 1440 then
+    return format('%s %s * * *', minute_of_hour, hour_of_day);
+  end if;
+  if p_minutes between 61 and 1439 and mod(p_minutes, 60) = 0 then
+    interval_hours := p_minutes / 60;
+    if mod(24, interval_hours) = 0 then
+      return format('%s %s-23/%s * * *', minute_of_hour, mod(hour_of_day, interval_hours), interval_hours);
+    end if;
+  end if;
+  return '* * * * *';
+end;
+$$;
+
+create function public.update_nova_poshta_tracking_cron()
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  interval_minutes integer;
+  last_run timestamptz;
+  next_schedule text := '* * * * *';
+begin
+  select coalesce((select s.nova_poshta_tracking_interval_minutes from public.delivery_settings s limit 1), 120),
+    (select s.last_dispatched_at from public.nova_poshta_tracking_schedule s where s.singleton)
+  into interval_minutes, last_run;
+
+  -- The due-time check uses elapsed UTC time; other cron time zones may have
+  -- clock changes that would make a wall-time schedule skip a dispatch.
+  if current_setting('cron.timezone', true) in ('GMT', 'UTC', 'Etc/UTC') then
+    next_schedule := public.nova_poshta_tracking_cron(interval_minutes, coalesce(last_run, now()) at time zone 'UTC');
+  end if;
+  perform cron.alter_job(j.jobid, schedule := next_schedule)
+  from cron.job j
+  where j.jobname = 'tatami-nova-poshta-tracking' and j.username = current_user
+    and j.schedule <> next_schedule;
+end;
+$$;
+
+create function public.sync_nova_poshta_tracking_cron()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' and new.nova_poshta_tracking_interval_minutes is not distinct from old.nova_poshta_tracking_interval_minutes then
+    return null;
+  end if;
+  perform public.update_nova_poshta_tracking_cron();
+  return null;
+end;
+$$;
+
+create trigger sync_nova_poshta_tracking_cron
+  after insert or update of nova_poshta_tracking_interval_minutes or delete on public.delivery_settings
+  for each row execute function public.sync_nova_poshta_tracking_cron();
+
+select public.update_nova_poshta_tracking_cron();
+
+revoke all on function public.set_customer_delivery_job_cadence(text, boolean), public.wake_customer_delivery_job(),
+  public.nova_poshta_tracking_cron(integer, timestamp without time zone), public.update_nova_poshta_tracking_cron(),
+  public.sync_nova_poshta_tracking_cron() from public, anon, authenticated, service_role;
+
+-- 20261216201500_safe_catalog_media.sql
+create function public.save_catalog_product_media(
+  p_store_id uuid, p_product_id uuid,
+  p_original_gallery jsonb, p_gallery jsonb,
+  p_original_guides text[], p_guides text[]
+) returns void language plpgsql security invoker set search_path = '' as $$
+declare
+  current_gallery jsonb;
+  current_guides text[];
+  primary_guide text;
+  extra_guides text[];
+  saved_count integer;
+begin
+  if not coalesce(public.is_store_member(p_store_id), false) then
+    raise insufficient_privilege;
+  end if;
+
+  select p.size_guide_image_url, p.size_guide_extra_image_urls into primary_guide, extra_guides
+  from public.products p where p.id = p_product_id and p.store_id = p_store_id for update;
+  if not found then raise exception 'This product no longer exists.'; end if;
+
+  if (p_gallery is null) <> (p_original_gallery is null)
+    or (p_guides is null) <> (p_original_guides is null) then
+    raise invalid_parameter_value;
+  end if;
+
+  if p_gallery is not null then
+    select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'public_url', i.public_url,
+      'storage_path', i.storage_path, 'position', i.position) order by i.position, i.id), '[]'::jsonb)
+    into current_gallery from public.product_images i where i.product_id = p_product_id;
+    if current_gallery <> p_gallery and current_gallery <> p_original_gallery then
+      raise exception 'Product photos changed in another session. Reopen the product and try again.' using errcode = '40001';
+    end if;
+    if jsonb_typeof(p_gallery) <> 'array' then raise invalid_parameter_value; end if;
+  end if;
+
+  if p_guides is not null then
+    select coalesce(array_agg(u.url order by u.position), '{}'::text[]) into current_guides
+    from (select url, position from unnest(array[primary_guide] || coalesce(extra_guides, '{}'::text[]))
+      with ordinality as items(url, position) where btrim(url) <> '' order by position limit 3) u;
+    if current_guides <> p_guides and current_guides <> p_original_guides then
+      raise exception 'Size guide images changed in another session. Reopen the product and try again.' using errcode = '40001';
+    end if;
+    if cardinality(p_guides) > 3 or exists (select from unnest(p_guides) u where u is null or btrim(u) = '') then
+      raise invalid_parameter_value;
+    end if;
+  end if;
+
+  if p_gallery is not null and current_gallery <> p_gallery then
+    insert into public.product_images as existing (id, product_id, public_url, storage_path, position)
+    select i.id, p_product_id, i.public_url, i.storage_path, i.position
+    from jsonb_to_recordset(p_gallery) as i(id uuid, public_url text, storage_path text, position integer)
+    on conflict (id) do update set position = excluded.position
+    where existing.product_id = p_product_id and existing.public_url = excluded.public_url
+      and existing.storage_path = excluded.storage_path;
+    get diagnostics saved_count = row_count;
+    if saved_count <> jsonb_array_length(p_gallery) then
+      raise exception 'Product photos changed in another session. Reopen the product and try again.' using errcode = '40001';
+    end if;
+
+    delete from public.product_images i where i.product_id = p_product_id and not exists (
+      select from jsonb_array_elements(p_gallery) as item where (item->>'id')::uuid = i.id
+    );
+  end if;
+
+  if p_guides is not null and current_guides <> p_guides then
+    update public.products set size_guide_image_url = coalesce(p_guides[1], ''),
+      size_guide_extra_image_urls = p_guides[2:3]
+    where id = p_product_id;
+  end if;
+end;
+$$;
+
+revoke all on function public.save_catalog_product_media(uuid,uuid,jsonb,jsonb,text[],text[]) from public, anon;
+grant execute on function public.save_catalog_product_media(uuid,uuid,jsonb,jsonb,text[],text[]) to authenticated;
+
+-- Objects may be shared by duplicated products or by a gallery and a size
+-- chart. Delay collection and fence retired keys before touching R2.
+create table public.catalog_media_cleanup (
+  path text primary key,
+  check_after timestamptz not null default now() + interval '1 day',
+  retired_at timestamptz,
+  deleted_at timestamptz
+);
+alter table public.catalog_media_cleanup enable row level security;
+revoke all on public.catalog_media_cleanup from public, anon, authenticated, service_role;
+create index catalog_media_cleanup_due_idx on public.catalog_media_cleanup(check_after) where deleted_at is null;
+create index catalog_images_storage_path_idx on public.product_images(storage_path);
+
+create function public.catalog_media_path(value text)
+returns text language sql immutable set search_path = '' as $$
+  select substring(value from '^(?:r2:|https://media[.]tatamiculture[.]com/product-images/)(products/[0-9a-f-]{36}/[0-9a-f-]+[.](?:jpg|jpeg|png|webp))$');
+$$;
+
+create function public.reserve_catalog_media_upload(p_path text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+  if p_path is null or public.catalog_media_path('r2:' || p_path) is distinct from p_path
+    or not exists (select from public.products p
+      where p.id::text = split_part(p_path, '/', 2) and public.is_store_member(p.store_id)) then
+    raise insufficient_privilege;
+  end if;
+  perform pg_advisory_xact_lock(1983746501, 1);
+  insert into public.catalog_media_cleanup as c (path) values (p_path)
+  on conflict (path) do update set check_after = now() + interval '1 day' where c.retired_at is null;
+  return found;
+end;
+$$;
+
+create function public.track_catalog_media_references()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  before_paths text[] := '{}'::text[];
+  after_paths text[] := '{}'::text[];
+begin
+  if tg_table_name = 'product_images' then
+    if tg_op <> 'INSERT' then before_paths := array[old.storage_path, old.public_url]; end if;
+    if tg_op <> 'DELETE' then after_paths := array[new.storage_path, new.public_url]; end if;
+  else
+    if tg_op <> 'INSERT' then before_paths := array[old.size_guide_image_url] || coalesce(old.size_guide_extra_image_urls, '{}'::text[]); end if;
+    if tg_op <> 'DELETE' then after_paths := array[new.size_guide_image_url] || coalesce(new.size_guide_extra_image_urls, '{}'::text[]); end if;
+  end if;
+
+  before_paths := array(select distinct public.catalog_media_path(u) from unnest(before_paths) u where public.catalog_media_path(u) is not null);
+  after_paths := array(select distinct public.catalog_media_path(u) from unnest(after_paths) u where public.catalog_media_path(u) is not null);
+  if cardinality(before_paths) + cardinality(after_paths) = 0 then return null; end if;
+
+  perform pg_advisory_xact_lock(1983746501, 1);
+  if exists (select from public.catalog_media_cleanup c where c.path = any(after_paths) and c.retired_at is not null) then
+    raise exception 'This image was retired. Choose the file again to get a new upload.' using errcode = '23514';
+  end if;
+
+  insert into public.catalog_media_cleanup as c (path)
+  select u from unnest(before_paths) u where not (u = any(after_paths))
+  on conflict (path) do update set check_after = now() + interval '1 day' where c.retired_at is null;
+  return null;
+end;
+$$;
+
+create trigger track_catalog_gallery_media
+  after insert or update of storage_path, public_url or delete on public.product_images
+  for each row execute function public.track_catalog_media_references();
+create trigger track_catalog_guide_media
+  after insert or update of size_guide_image_url, size_guide_extra_image_urls or delete on public.products
+  for each row execute function public.track_catalog_media_references();
+
+create function public.claim_catalog_media_cleanup(p_limit integer default 500)
+returns text[] language plpgsql security definer set search_path = '' as $$
+declare
+  paths text[];
+begin
+  perform pg_advisory_xact_lock(1983746501, 1);
+  with due as (
+    select c.path from public.catalog_media_cleanup c
+    where c.deleted_at is null and c.check_after <= now()
+      and not exists (select from public.product_images i where i.storage_path = 'r2:' || c.path
+        or i.public_url = 'https://media.tatamiculture.com/product-images/' || c.path)
+      and not exists (select from public.products p
+        where p.size_guide_image_url = 'https://media.tatamiculture.com/product-images/' || c.path
+          or ('https://media.tatamiculture.com/product-images/' || c.path) = any(p.size_guide_extra_image_urls))
+    order by c.check_after limit greatest(1, least(coalesce(p_limit, 500), 500))
+  ), claimed as (
+    update public.catalog_media_cleanup c set retired_at = coalesce(c.retired_at, now()), check_after = now() + interval '30 minutes'
+    from due where c.path = due.path returning c.path
+  ) select coalesce(array_agg(path), '{}'::text[]) into paths from claimed;
+  return paths;
+end;
+$$;
+
+create function public.finish_catalog_media_cleanup(p_paths text[])
+returns void language sql security definer set search_path = '' as $$
+  update public.catalog_media_cleanup set deleted_at = now()
+  where path = any(p_paths) and retired_at is not null and deleted_at is null;
+$$;
+
+revoke all on function public.catalog_media_path(text), public.reserve_catalog_media_upload(text),
+  public.track_catalog_media_references(), public.claim_catalog_media_cleanup(integer),
+  public.finish_catalog_media_cleanup(text[]) from public, anon, authenticated, service_role;
+grant execute on function public.reserve_catalog_media_upload(text) to authenticated;
+grant execute on function public.claim_catalog_media_cleanup(integer), public.finish_catalog_media_cleanup(text[]) to service_role;
+
+create or replace function public.restore_manto_product_media(
+  p_store_id uuid,
+  p_product_id uuid,
+  p_manto_product_id text,
+  p_photo_paths text[],
+  p_size_guide_path text default null
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  legacy_prefix constant text := 'https://qdahhrhhuoupkdjhiygx.supabase.co/storage/v1/object/public/product-images/';
+  r2_prefix constant text := 'https://media.tatamiculture.com/product-images/';
+  permitted_path text := '^r2:products/' || p_product_id || '/(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(jpg|jpeg|png|webp)$';
+  current_guide text;
+  photo_count integer := 0;
+  size_guide_restored boolean := false;
+  append_position integer;
+begin
+  if not coalesce(public.is_store_member(p_store_id), false) then
+    raise exception 'Access denied' using errcode = '42501';
+  end if;
+
+  select p.size_guide_image_url into current_guide
+  from public.products p
+  where p.id = p_product_id and p.store_id = p_store_id
+  for update;
+  if not found or not exists (
+    select 1 from public.manto_product_sources s
+    where s.product_id = p_product_id and s.store_id = p_store_id and s.manto_product_id = p_manto_product_id
+  ) then
+    raise exception 'The Manto link is no longer attached to this product.';
+  end if;
+
+  if p_photo_paths is null or cardinality(p_photo_paths) > 16
+    or (cardinality(p_photo_paths) = 0 and p_size_guide_path is null)
+    or exists (select 1 from unnest(p_photo_paths) f(path) where f.path is null or f.path !~ permitted_path)
+    or (p_size_guide_path is not null and p_size_guide_path !~ permitted_path) then
+    raise exception 'Invalid product media path.' using errcode = '22023';
+  end if;
+
+  -- Existing R2 and external images may be custom photos. Keep them even if the
+  -- supplier has removed or replaced photos since the original import.
+  if cardinality(p_photo_paths) > 0 and (
+    not exists (select 1 from public.product_images i where i.product_id = p_product_id)
+    or exists (select 1 from public.product_images i where i.product_id = p_product_id and starts_with(i.public_url, legacy_prefix))
+  ) then
+    delete from public.product_images i
+    where i.product_id = p_product_id and starts_with(i.public_url, legacy_prefix);
+
+    select coalesce(max(i.position), -1) + 1 into append_position
+    from public.product_images i where i.product_id = p_product_id;
+
+    insert into public.product_images (product_id, storage_path, public_url, position)
+    select p_product_id, f.path, r2_prefix || substr(f.path, 4), append_position + row_number() over (order by f.first_position)::integer - 1
+    from (select path, min(position) as first_position from unnest(p_photo_paths) with ordinality as supplied(path, position) group by path) f
+    where not exists (select 1 from public.product_images i where i.product_id = p_product_id and i.storage_path = f.path);
+
+    get diagnostics photo_count = row_count;
+  end if;
+
+  if p_size_guide_path is not null and (coalesce(current_guide, '') = '' or starts_with(current_guide, legacy_prefix)) then
+    update public.products
+    set size_guide_image_url = r2_prefix || substr(p_size_guide_path, 4)
+    where id = p_product_id;
+    size_guide_restored := true;
+  end if;
+
+  return jsonb_build_object(
+    'photos', photo_count,
+    'size_guide_restored', size_guide_restored,
+    'size_guide_pending', not size_guide_restored and starts_with(current_guide, legacy_prefix)
+  );
+end;
+$$;
+
+notify pgrst, 'reload schema';
+
+-- 20261216202000_track_nova_poshta_on_scheduled_slot.sql
+alter table public.nova_poshta_tracking_schedule add column cron_anchor_at timestamptz;
+
+create or replace function public.update_nova_poshta_tracking_cron()
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  interval_minutes integer;
+  anchor_at timestamptz;
+  next_schedule text := '* * * * *';
+  tracking_job record;
+begin
+  select jobid, schedule into tracking_job from cron.job
+  where jobname = 'tatami-nova-poshta-tracking' and username = current_user;
+  if not found then return; end if;
+
+  select coalesce((select s.nova_poshta_tracking_interval_minutes from public.delivery_settings s limit 1), 120),
+    date_trunc('minute', coalesce(s.last_dispatched_at, statement_timestamp()))
+  into interval_minutes, anchor_at
+  from public.nova_poshta_tracking_schedule s where s.singleton for update;
+  if not found then return; end if;
+
+  if current_setting('cron.timezone', true) in ('GMT', 'UTC', 'Etc/UTC') then
+    next_schedule := public.nova_poshta_tracking_cron(interval_minutes, anchor_at at time zone 'UTC');
+  end if;
+  if next_schedule is distinct from tracking_job.schedule then
+    perform cron.alter_job(tracking_job.jobid, schedule := next_schedule);
+  end if;
+  update public.nova_poshta_tracking_schedule
+  set cron_anchor_at = case when next_schedule <> '* * * * *' then anchor_at end
+  where singleton;
+end;
+$$;
+
+create or replace function public.run_nova_poshta_tracking_job() returns bigint
+language plpgsql security definer set search_path = '' as $$
+declare
+  schedule_row public.nova_poshta_tracking_schedule%rowtype;
+  observed_at timestamptz := date_trunc('minute', statement_timestamp());
+  frequency interval;
+  slot_at timestamptz;
+begin
+  select * into schedule_row from public.nova_poshta_tracking_schedule where singleton for update;
+  if not found or schedule_row.project_url is null then return null; end if;
+
+  frequency := make_interval(mins => coalesce(
+    (select nova_poshta_tracking_interval_minutes from public.delivery_settings limit 1), 120
+  ));
+  slot_at := observed_at;
+  if schedule_row.cron_anchor_at is not null then
+    slot_at := date_bin(frequency, observed_at, schedule_row.cron_anchor_at);
+  end if;
+  if schedule_row.last_dispatched_at + frequency > slot_at then return null; end if;
+
+  update public.nova_poshta_tracking_schedule set last_dispatched_at = slot_at where singleton;
+  return net.http_post(
+    url := schedule_row.project_url || '/functions/v1/nova-poshta-track-ttn',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'X-Tracking-Job', schedule_row.token),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 120000
+  );
+end;
+$$;
+
+select public.update_nova_poshta_tracking_cron();
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

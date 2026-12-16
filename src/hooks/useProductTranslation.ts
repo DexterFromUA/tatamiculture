@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
 import type { ContentTranslations } from "../lib/contentTranslations";
 import { supabaseRequest, type SupabaseError } from "../lib/supabase";
 import type { LanguageChoice } from "../lib/storefrontLanguage";

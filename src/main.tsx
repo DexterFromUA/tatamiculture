@@ -1,11 +1,13 @@
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
+
 import App from "./App.tsx";
 import { AuthProvider } from "./context/AuthContext.tsx";
 import { ToastProvider } from "./context/ToastContext.tsx";
 import { isStandalone } from "./lib/pwa";
 import { supabaseConfigured } from "./lib/supabase";
+
 import "./i18n.ts";
 import "./index.css";
 
