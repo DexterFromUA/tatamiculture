@@ -1,5 +1,5 @@
 import { Webhook } from 'npm:standardwebhooks@1.0.0'
-import { configuredSecret, kyivstarSignInCredentials, sendKyivstar, sendSmsClub, smsClubCredentials, smsClubHookQuery } from '../_shared/sms-auth.ts'
+import { configuredSecret, sendSmsClub, smsClubCredentials } from '../_shared/sms-auth.ts'
 
 Deno.serve(async request => {
   if (request.method !== 'POST') return new Response(null, { status: 405 })
@@ -22,19 +22,13 @@ Deno.serve(async request => {
   }
 
   const query = new URL(request.url).search
-  if (query && query !== smsClubHookQuery) return new Response(null, { status: 400 })
+  if (query && query !== '?provider=smsclub') return new Response(null, { status: 400 })
+  const credentials = smsClubCredentials()
+  if (!credentials) return new Response(null, { status: 503 })
   const domain = new URL(configuredSecret('SITE_URL') ?? 'https://tatami.culture').hostname
   const message = `@${domain} #${otp}`
   try {
-    if (query === smsClubHookQuery) {
-      const credentials = smsClubCredentials()
-      if (!credentials) return new Response(null, { status: 503 })
-      await sendSmsClub(credentials, digits, message)
-    } else {
-      const credentials = kyivstarSignInCredentials()
-      if (!credentials) return new Response(null, { status: 503 })
-      await sendKyivstar(credentials, digits, message)
-    }
+    await sendSmsClub(credentials, digits, message)
     return Response.json({})
   } catch (error) {
     console.error('Auth SMS could not be sent', error instanceof Error ? error.message : 'Unknown provider error')

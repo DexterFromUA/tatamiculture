@@ -7,6 +7,26 @@ function json(message, status) {
   return Response.json({ message }, { status })
 }
 
+function productUploadProject(request, env) {
+  const { SHOP_SUPABASE_URL, SHOP_SUPABASE_ANON_KEY } = env
+  if (!SHOP_SUPABASE_URL || !SHOP_SUPABASE_ANON_KEY) return env
+
+  const authorization = request.headers.get('Authorization')
+  if (!authorization?.startsWith('Bearer ')) return env
+  const payload = authorization.slice('Bearer '.length).split('.')[1]
+  if (!payload) return env
+  try {
+    const { iss } = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    // The issuer selects a configured project. That project's Auth still validates the token.
+    if (iss === `${SHOP_SUPABASE_URL}/auth/v1`) {
+      return { SUPABASE_URL: SHOP_SUPABASE_URL, SUPABASE_ANON_KEY: SHOP_SUPABASE_ANON_KEY }
+    }
+  } catch {
+    // Keep sending malformed tokens through the existing Auth validation path.
+  }
+  return env
+}
+
 function supabaseRpc(env, name, token, args, apiKey = env.SUPABASE_ANON_KEY) {
   return fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: 'POST',
@@ -67,7 +87,8 @@ export async function handle(request, env) {
   const match = product || key.match(bannerPath)
   if (!match) return json('Invalid media path', 400)
   if (product && request.method === 'DELETE') return json('Product media is deleted through catalogue cleanup', 405)
-  const denied = await authorize(request, env, match, Boolean(product))
+  const project = product ? productUploadProject(request, env) : env
+  const denied = await authorize(request, project, match, Boolean(product))
   if (denied) return denied
   if (request.method === 'DELETE') {
     await env.MEDIA.delete(key)
@@ -82,7 +103,7 @@ export async function handle(request, env) {
   if (!request.body) return json('Empty file', 400)
   if (product) {
     const token = request.headers.get('Authorization').slice('Bearer '.length)
-    const reserved = await supabaseRpc(env, 'reserve_catalog_media_upload', token, { p_path: key.slice('product-images/'.length) })
+    const reserved = await supabaseRpc(project, 'reserve_catalog_media_upload', token, { p_path: key.slice('product-images/'.length) })
     if (!reserved.ok) return json('Could not reserve media upload', 503)
     if (await reserved.json() !== true) return json('This image was retired. Choose the file again to get a new upload.', 409)
   }

@@ -93,13 +93,9 @@ Deploy `crm-refund-order` and the updated Monobank and LiqPay webhooks after the
 
 ## Вход через SMS
 
-Провайдер кодов входа и регистрации выбирается в **CRM → Настройки → SMS**.
+Коды входа, регистрации и клиентские СМС отправляет **SMSClub**. Ключ HTTP API `SMSCLUB_API_TOKEN` и согласованное имя отправителя `SMSCLUB_SMS_FROM` синхронизируются из Infisical (`prod`, `/`) в Supabase Edge Function Secrets. [Документация SMSClub](https://smsclub.com.ua/uk/bulksms/techdocs)
 
-- **Twilio** настраивается в Supabase Authentication → Phone.
-- **Киевстар** использует `KYIVSTAR_CLIENT_ID`, `KYIVSTAR_CLIENT_SECRET` из [кабинета API](https://api-market.kyivstar.ua/) и согласованное имя `KYIVSTAR_SMS_FROM`. До согласования имени коды отправляются через песочницу на подтверждённые в кабинете номера.
-- **SMSClub (smsclub.com.ua)** использует ключ HTTP API из настроек кабинета `SMSCLUB_API_TOKEN` и согласованное альфа-имя `SMSCLUB_SMS_FROM`. [Документация SMSClub](https://smsclub.com.ua/uk/bulksms/techdocs)
-
-Секреты Киевстара и SMSClub синхронизируются из Infisical (`prod`, `/supabase`) в Supabase Edge Function Secrets. `SMS_AUTH_MANAGEMENT_TOKEN` содержит [токен проекта Tatami](https://supabase.com/dashboard/account/tokens) с доступом к конфигурации Auth, а `SMS_AUTH_HOOK_SECRET` — секрет подписи в формате `v1,whsec_<base64>`. CRM включает **Send SMS Hook** для Киевстара и SMSClub. При выборе Twilio Supabase использует встроенную интеграцию.
+В Supabase Authentication включите Phone и направьте **Send SMS Hook** на `/functions/v1/send-auth-sms?provider=smsclub` своего проекта. В поле подписи укажите тот же секрет в формате `v1,whsec_<base64>`, который хранится в Infisical под именем `SMS_AUTH_HOOK_SECRET`.
 
 Номера из списка тестовых OTP в Supabase обходят отправку SMS. Доставку кодов проверяют на обычном номере.
 

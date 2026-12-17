@@ -1889,9 +1889,6 @@ textarea {
 .banner-settings__actions { display: flex; align-items: center; gap: 14px; padding-top: 20px; border-top: 1px solid var(--crm-border); }
 .banner-settings__actions .success { margin: 0; }
 @media (max-width: 850px) { .settings-workspace { grid-template-columns: 1fr; } .settings-nav { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } .settings-nav button { border-bottom: 0; overflow-wrap: anywhere; } .settings-nav button:not(:last-child) { border-right: 1px solid var(--crm-border); } }
-.sms-provider-settings__provider { padding-top: 16px; }
-.sms-provider-settings__intro { margin: 0; font-size: .85rem; }
-.sms-provider-settings__provider .field { max-width: 360px; margin: 0; }
 .customer-notification-settings fieldset { display: flex; flex-wrap: wrap; gap: 12px 24px; min-width: 0; padding: 0; margin: 0; border: 0; }
 .customer-notification-settings fieldset + fieldset { margin-top: 18px; }
 .customer-notification-settings legend { margin-bottom: 8px; font-weight: 600; }
